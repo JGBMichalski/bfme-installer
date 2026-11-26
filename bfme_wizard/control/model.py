@@ -16,6 +16,7 @@ States:
   cancelled  the plan stopped cleanly between steps
   failed     a step failed; retrying may help
   blocked    the system itself needs a change (a failed system check); the user must act, then recheck
+  unavailable  the configured custom storage folder is missing (external drive disconnected)
   done       the setup is complete: the home screen
 """
 
@@ -162,7 +163,9 @@ class SetupModel:
 
     def finish_status(self, exit_code: int) -> None:
         """Handle the completion of the status job."""
-        if exit_code == 0 and self.known.complete:
+        if exit_code == 0 and not self.known.storage_available:
+            self.state = "unavailable"
+        elif exit_code == 0 and self.known.complete:
             self.state = "done"
         else:
             self.state = "idle"

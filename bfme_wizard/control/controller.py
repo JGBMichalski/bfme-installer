@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from functools import partial
+from pathlib import Path
 
+from ..engine import events
 from ..engine.events import Event
 from ..engine.jobs import Engine, PrepareJob
 from ..engine.programs import program
@@ -12,6 +14,25 @@ from .apps import AppLauncher
 from .model import SetupModel
 from .runner import JobRunner
 from .steps import STEPS
+
+
+class _StorageEvents:
+    """Collects storage validation errors and fixes without mutating SetupModel."""
+
+    def __init__(self, forward: Callable[[Event], None]) -> None:
+        """Store the callback used to forward log and warning events."""
+        self._forward = forward
+        self.error: str | None = None
+        self.fix: str | None = None
+
+    def __call__(self, event: Event) -> None:
+        """Record storage errors and fixes locally while forwarding logs and warnings."""
+        if isinstance(event, events.Error):
+            self.error = event.message
+        elif isinstance(event, events.Fix) and event.check_id == "storage":
+            self.fix = event.command
+        elif isinstance(event, (events.Log, events.Warn)):
+            self._forward(event)
 
 
 class Controller:
@@ -152,6 +173,39 @@ class Controller:
         self.runner.run(partial(self.jobs.change_option, option, value), self._event, finished)
         return True
 
+    def set_storage(
+        self,
+        path: Path | None,
+        on_done: Callable[[bool, str | None, str | None], None] | None = None,
+    ) -> bool:
+        """Save a custom folder for the game environment, or None for the default, then look at the setup again.
+        False if it cannot start now."""
+        if self.runner.busy or self.blocked_reason() is not None:
+            return False
+
+        collected = _StorageEvents(self._event)
+        self.runner.run(
+            partial(self.jobs.set_storage, path),
+            collected,
+            partial(self._storage_done, collected, on_done),
+        )
+        return True
+
+    def _storage_done(
+        self,
+        collected: _StorageEvents,
+        on_done: Callable[[bool, str | None, str | None], None] | None,
+        code: int,
+    ) -> None:
+        """Notify the caller of the storage change result and refresh status on success."""
+        ok = code == 0
+
+        if on_done is not None:
+            on_done(ok, None if ok else collected.error, None if ok else collected.fix)
+
+        if ok:
+            self.start()  # inspect what is installed at the new location and sync shortcuts
+
     def remove(self, program: str, on_done: Callable[[bool], None]) -> bool:
         """Remove a program (its files and its shortcut), then check the setup again. False if it cannot start now."""
         if program not in (*STEPS.programs, *STEPS.tools) or self.blocked_reason() is not None:
@@ -187,6 +241,13 @@ class Controller:
     def _status_done(self, code: int) -> None:
         """Handle the completion of the status job."""
         self.model.finish_status(code)
+
+        # Do not touch shortcuts or try to reinstall while a custom external drive is disconnected.
+        if self.model.state == "unavailable":
+            self._offer = None
+            self._on_change()
+            return
+
         done = self.model.state == "done"
         # The shortcut of a program that is gone: install it again, by the job that installs it (the Arena comes with
         # the AIO Launcher). A shortcut is answered once, not every time the player comes back to the home screen.

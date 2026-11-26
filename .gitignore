@@ -4,7 +4,11 @@
 __pycache__/
 .pytest_cache/
 .flatpak-builder/
+dev/.data/
 
 # Signing keys: only the public key (flatpak/signing-key.gpg) belongs in the repository
 *-private*.asc
 *.rev
+
+.wayfinder
+.scratch

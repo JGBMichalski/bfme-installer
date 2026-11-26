@@ -11,7 +11,11 @@ from typing import TYPE_CHECKING
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from ...control.controller import Controller
-from ..widgets import first_icon
+from ...engine.errors import SetupError
+from ...engine.game_options import GameOptions
+from ...engine.games import GAMES
+from ...engine.paths import Paths
+from ..widgets import first_icon, storage_subtitle
 
 if TYPE_CHECKING:
     from ..actions import WindowActions
@@ -75,13 +79,21 @@ class SettingsPage:
             m.known.gpu,
             m.known.fps_counter,
             m.known.graphics_cards,
+            m.known.storage_path,
+            m.known.storage_available,
         )
         if key == self._key and not force:
             return
         self._key = key
         page = Adw.PreferencesPage()
         page.add(self._checks_group())
+        page.add(self._storage_group())
         page.add(self._graphics_group())
+        options = self._game_options_group()
+
+        if options is not None:
+            page.add(options)
+
         page.add(self._cant_check_group())
         page.add(self._tools_group())
         self.view.set_content(page)
@@ -114,6 +126,34 @@ class SettingsPage:
         again.set_sensitive(not c.checking and m.state != "running")
         again.connect("clicked", lambda *_: c.run_checks())
         group.add(again)
+        return group
+
+    def _storage_group(self) -> Adw.PreferencesGroup:
+        """Build the Storage section showing the game environment location and change controls."""
+        group = Adw.PreferencesGroup(
+            title="Storage",
+            description="Where the game environment and downloads live. External drives must use a Linux filesystem "
+            "(such as ext4 or btrfs).",
+        )
+        m = self.controller.model
+        free = self.controller.blocked_reason() is None
+        path = m.known.storage_path
+        subtitle = storage_subtitle(path, m.known.storage_available)
+        row = Adw.ActionRow(
+            title="Game environment location", subtitle=GLib.markup_escape_text(subtitle), subtitle_lines=2
+        )
+
+        if path:
+            reset_button = Gtk.Button(label="Use default", valign=Gtk.Align.CENTER, css_classes=["flat"])
+            reset_button.set_sensitive(free)
+            reset_button.connect("clicked", lambda *_: self.actions.reset_storage())
+            row.add_suffix(reset_button)
+
+        change_button = Gtk.Button(label="Change...", valign=Gtk.Align.CENTER, css_classes=["flat"])
+        change_button.set_sensitive(free)
+        change_button.connect("clicked", lambda *_: self.actions.choose_storage())
+        row.add_suffix(change_button)
+        group.add(row)
         return group
 
     def _graphics_group(self) -> Adw.PreferencesGroup:
@@ -161,6 +201,75 @@ class SettingsPage:
         )
         group.add(counter)
 
+        return group
+
+    def _game_options_group(self) -> Adw.PreferencesGroup | None:
+        """Set one entry of a game's Options.ini, for what the game's own menu does not offer."""
+        paths = Paths.of()
+
+        if not paths.storage_available:
+            return None
+
+        games = [g for g in GAMES if g.installed(paths)]
+
+        if not games:
+            return None
+
+        group = Adw.PreferencesGroup(
+            title="Game options",
+            description="Set an entry in a game's Options.ini. Most options are in the game's own settings menu. Close the "
+            "game first: it saves its options when it exits.",
+        )
+        names = [name for name, _what in GameOptions.SUGGESTED]
+        game_row = Adw.ComboRow(title="Game", model=Gtk.StringList.new([g.name for g in games]))
+        option_row = Adw.ComboRow(title="Option", model=Gtk.StringList.new([*names, "Other..."]))
+        custom_row = Adw.EntryRow(title="Option name", visible=False)
+        value_row = Adw.EntryRow(title="Value", show_apply_button=True)
+
+        def current_name() -> str:
+            index = option_row.get_selected()
+
+            if index < len(names):
+                return names[index]
+
+            return custom_row.get_text().strip()
+
+        def show_current(*_args) -> None:
+            custom_row.set_visible(option_row.get_selected() >= len(names))
+            name = current_name()
+            what = dict(GameOptions.SUGGESTED).get(name, "")
+            option_row.set_subtitle(what)
+            saved = GameOptions(paths, games[game_row.get_selected()]).read()
+            value_row.set_text(saved.get(name, ""))
+
+        def apply(*_args) -> None:
+            live_paths = Paths.of()
+
+            if not live_paths.storage_available:
+                self.actions.toast("The game environment drive is not connected.")
+                return
+
+            game = games[game_row.get_selected()]
+            name = current_name()
+
+            try:
+                GameOptions(live_paths, game).set(name, value_row.get_text())
+            except SetupError as error:
+                self.actions.toast(str(error))
+                return
+
+            self.actions.toast(f"{name} saved for {game.name}.")
+
+        game_row.connect("notify::selected", show_current)
+        option_row.connect("notify::selected", show_current)
+        custom_row.connect("changed", show_current)
+        value_row.connect("apply", apply)
+        show_current()
+
+        for row in (game_row, option_row, custom_row, value_row):
+            group.add(row)
+
+        value_row.set_sensitive(self.controller.blocked_reason() is None)
         return group
 
     def _choice_row(
@@ -226,6 +335,8 @@ class SettingsPage:
             row.connect("activated", lambda *_, a=action: a())
             group.add(row)
         reason = self.controller.blocked_reason()
+        if reason is None and not self.controller.model.known.storage_available:
+            reason = "Connect the drive to reset the game environment."
         reset = Adw.ActionRow(
             title="Reset game environment",
             subtitle=GLib.markup_escape_text(

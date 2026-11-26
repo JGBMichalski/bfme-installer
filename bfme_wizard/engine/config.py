@@ -26,6 +26,7 @@ class Config:
     extra_env: dict[str, str] = field(default_factory=dict)
     keep_aotr_download: bool = False  # keep the Age of the Ring zip the app downloaded, after unpacking it
     gpu: str = "auto"
+    storage_dir: Path | None = None  # custom folder for the game environment and downloads; None uses the default
 
 
 class ConfigFile:
@@ -103,6 +104,12 @@ class ConfigFile:
             if sep:
                 extra[name] = extra_value
 
+        raw_storage = values.get("BFME_STORAGE_DIR", "").strip()
+        storage_dir = Path(raw_storage) if raw_storage else None
+
+        if storage_dir is not None and not storage_dir.is_absolute():
+            raise ConfigError(f'BFME_STORAGE_DIR must be an absolute path, not "{raw_storage}".')
+
         return Config(
             graphics=graphics or "vulkan",
             graphics_chosen=bool(graphics),
@@ -110,10 +117,23 @@ class ConfigFile:
             extra_env=extra,
             keep_aotr_download=values.get("BFME_KEEP_AOTR_DOWNLOAD", "") in ("1", "yes", "true"),
             gpu=gpu,
+            storage_dir=storage_dir,
         )
+
+    def _write_lines(self, lines: list[str]) -> None:
+        """Atomically write `lines` to config.env."""
+        path = self.path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.new.{os.getpid()}")
+        content = "".join(f"{line}\n" for line in lines)
+        tmp.write_text(content, encoding="utf-8")
+        tmp.replace(path)
 
     def save(self, key: str, value: str) -> None:
         """Set one key, keeping every other line."""
+        if "\n" in value or "\r" in value:
+            raise ConfigError(f"{key} cannot contain a newline.")
+
         kept: list[str] = []
 
         for line in self._lines():
@@ -126,15 +146,21 @@ class ConfigFile:
             kept.append(line)
 
         kept.append(f"{key}={value}")
+        self._write_lines(kept)
 
-        path = self.path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f"{path.name}.new.{os.getpid()}")
+    def delete(self, key: str) -> None:
+        """Remove one key, keeping every other line. Does nothing when the file does not exist."""
+        if not self.path.exists():
+            return
 
-        content = ""
+        kept: list[str] = []
 
-        for line in kept:
-            content += f"{line}\n"
+        for line in self._lines():
+            parsed = self._parse(line)
 
-        tmp.write_text(content, encoding="utf-8")
-        tmp.replace(path)
+            if parsed is not None and parsed[0] == key:
+                continue
+
+            kept.append(line)
+
+        self._write_lines(kept)

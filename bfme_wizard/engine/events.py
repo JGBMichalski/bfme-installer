@@ -78,6 +78,8 @@ class SetupStatus:
     gpu: str = "auto"
     fps_counter: bool = False
     graphics_cards: int = 1  # the window offers the choice of card only on a computer that has more than one
+    storage_path: str = ""  # custom folder for the game environment and downloads; empty means the default folder
+    storage_available: bool = True  # False when a custom storage folder is missing or its drive is disconnected
 
 
 Event = Log | Step | Progress | Speed | Check | Fix | Warn | Error | Cancelled | Done | SetupStatus

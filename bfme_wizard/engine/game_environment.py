@@ -53,7 +53,8 @@ class GameEnvironment:
     def create(self, ctx: Context) -> None:
         paths = self.paths
         emit = ctx.emit
-        paths.prefix.mkdir(parents=True, exist_ok=True)
+        paths.mark_storage()
+        paths.prefix.mkdir(parents=not paths.has_custom_storage, exist_ok=True)
         paths.logs.mkdir(parents=True, exist_ok=True)
         (paths.prefix / self.CREATING_MARKER).touch()
 
@@ -196,13 +197,19 @@ class GameEnvironment:
         """
         paths = self.paths
         marker = paths.prefix / f".bfme-settings-v{self.SETTINGS_VERSION}"
+        proton = ctx.proton
+        backend = proton.config.graphics
 
         if marker.exists() and not force:
-            return
+            try:
+                recorded = marker.read_text(encoding="utf-8", errors="replace").strip()
+            except OSError:
+                recorded = ""
 
-        proton = ctx.proton
+            if recorded == backend:
+                return
+
         emit = ctx.emit
-        backend = proton.config.graphics
         emit(Log("Applying prefix settings."))
         paths.logs.mkdir(parents=True, exist_ok=True)
         log = paths.logs / "prefix-settings.log"
@@ -224,7 +231,7 @@ class GameEnvironment:
         for old in paths.prefix.glob(".bfme-settings-v*"):
             old.unlink()
 
-        marker.touch()
+        marker.write_text(f"{backend}\n", encoding="utf-8")
 
     def detect_graphics(self, ctx: Context) -> None:
         """On the first setup, pick the backend this computer suits and save it, so it is picked once. A backend the

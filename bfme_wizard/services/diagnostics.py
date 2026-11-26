@@ -16,6 +16,7 @@ from ..engine.graphics import Graphics, GraphicsCards
 from ..engine.logs import RunLogs
 from ..engine.overlay_pattern import OverlayPattern
 from ..engine.paths import Paths
+from ..engine.storage import fs_type
 
 
 class Diagnostics:
@@ -115,6 +116,22 @@ class Diagnostics:
 
         return "unknown"
 
+    @staticmethod
+    def _storage_line(paths: Paths) -> str:
+        """Where the game environment lives, and its filesystem type when custom."""
+        if not paths.has_custom_storage:
+            return "default"
+
+        if not paths.storage_available:
+            return f"{paths.storage} (not connected)"
+
+        kind = fs_type(paths.storage)
+
+        if kind:
+            return f"{paths.storage} ({kind})"
+
+        return str(paths.storage)
+
     def system_lines(self) -> list[str]:
         """What a bug report about the display, the graphics or the window needs to know about the computer.
 
@@ -184,9 +201,16 @@ class Diagnostics:
         overlay = "unknown"
 
         if self.paths is not None:
-            overlay = OverlayPattern(self.paths).state()
+            if not self.paths.storage_available:
+                overlay = "unknown (storage not connected)"
+            else:
+                overlay = OverlayPattern(self.paths).state()
 
         out.append(f"Arena overlay: {overlay}")
+
+        if self.paths is not None:
+            out.append(f"Storage: {self._storage_line(self.paths)}")
+
         out += ["", "System checks:"]
 
         if model.checks:

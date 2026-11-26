@@ -677,3 +677,133 @@ def test_changing_a_setting_reports_where_things_stand(world):
 
     assert code == jobs.OK
     assert lines(events) == [*status_lines(gpu="integrated"), "@bfme DONE"]
+
+
+# Custom storage location
+
+
+def test_set_storage_saves_folder_adopts_existing_prefix_and_resets_to_default(world, monkeypatch):
+    from bfme_wizard.engine import storage
+
+    mountinfo = world.tmp / "storage-mountinfo"
+    mountinfo.write_text("1 0 0:1 / / rw - ext4 /dev/sda1 rw\n")
+    monkeypatch.setattr(storage, "MOUNTINFO", mountinfo)
+
+    ext = world.tmp / "external-ssd"
+    ext.mkdir()
+    ext_paths = Paths(world.paths.base, ext)
+    for folder in ("windows", "users/steamuser"):
+        (ext_paths.drive_c / folder).mkdir(parents=True, exist_ok=True)
+    AOTR.exe(ext_paths).parent.mkdir(parents=True, exist_ok=True)
+    AOTR.exe(ext_paths).write_text("x")
+
+    code, events = world.engine(jobs.set_storage, ext)
+
+    assert code == jobs.OK
+    assert (ext / storage.STORAGE_MARKER).is_file()
+    found = [e for e in events if isinstance(e, SetupStatus)][-1]
+    assert found.storage_path == str(ext)
+    assert found.storage_available is True
+    assert found.prefix_ready is True
+    assert "aotr" in found.programs
+    assert jobs.ready_to_open("aotr") is True
+
+    # Reset back to default (None), or by choosing base itself.
+    code, events = world.engine(jobs.set_storage, None)
+    assert code == jobs.OK
+    found = [e for e in events if isinstance(e, SetupStatus)][-1]
+    assert found.storage_path == ""
+    assert found.storage_available is True
+    assert found.prefix_ready is False
+
+
+def test_set_storage_reset_overrides_environment_variable(world, monkeypatch):
+    from bfme_wizard.engine import storage
+
+    mountinfo = world.tmp / "storage-mountinfo"
+    mountinfo.write_text("1 0 0:1 / / rw - ext4 /dev/sda1 rw\n")
+    monkeypatch.setattr(storage, "MOUNTINFO", mountinfo)
+
+    ext = world.tmp / "env-drive"
+    ext.mkdir()
+    monkeypatch.setenv("BFME_STORAGE_DIR", str(ext))
+
+    code, events = world.engine(jobs.set_storage, None)
+
+    assert code == jobs.OK
+    found = [e for e in events if isinstance(e, SetupStatus)][-1]
+    assert found.storage_path == ""
+    assert Paths.of().has_custom_storage is False
+
+
+def test_set_storage_rejects_invalid_and_nested_folders_without_changing_config(world, monkeypatch):
+    from bfme_wizard.engine import storage
+
+    mountinfo = world.tmp / "storage-mountinfo"
+    mountinfo.write_text("1 0 0:1 / / rw - ext4 /dev/sda1 rw\n")
+    monkeypatch.setattr(storage, "MOUNTINFO", mountinfo)
+    monkeypatch.setattr(storage, "portal_host_path", lambda _p: "/data/bfme")
+
+    # Portal path emits a Fix.
+    code, events = world.engine(jobs.set_storage, Path("/run/user/1000/doc/abc123/bfme"))
+    assert code == jobs.FAILED
+    assert any(isinstance(e, Fix) and e.check_id == "storage" and "/data/bfme" in e.command for e in events)
+    assert any(isinstance(e, Error) for e in events)
+    assert not world.paths.config.exists()
+
+    # Subfolder of base (e.g. base/logs) is rejected.
+    inside_base = world.paths.base / "logs"
+    inside_base.mkdir(parents=True)
+    code, _ = world.engine(jobs.set_storage, inside_base)
+    assert code == jobs.FAILED
+
+    # Picking a prefix folder itself is rejected.
+    ext_prefix = world.tmp / "other/prefix"
+    (ext_prefix / "drive_c").mkdir(parents=True)
+    code, _ = world.engine(jobs.set_storage, ext_prefix)
+    assert code == jobs.FAILED
+    assert not world.paths.config.exists()
+
+
+def test_disconnected_and_empty_mount_point_keep_shortcuts_and_block_jobs(world, monkeypatch):
+    from bfme_wizard.engine import storage
+
+    mountinfo = world.tmp / "storage-mountinfo"
+    mountinfo.write_text("1 0 0:1 / / rw - ext4 /dev/sda1 rw\n")
+    monkeypatch.setattr(storage, "MOUNTINFO", mountinfo)
+
+    ext = world.tmp / "mnt-ssd"
+    ext.mkdir()
+    assert world.engine(jobs.set_storage, ext)[0] == jobs.OK
+
+    # Pretend a shortcut already exists on the host menu.
+    shortcut = Paths.menu_dir(world.env) / "com.jgbmichalski.BfmeInstaller.Aotr.desktop"
+    shortcut.parent.mkdir(parents=True, exist_ok=True)
+    shortcut.write_text("[Desktop Entry]\nName=Age of the Ring\n")
+
+    # Simulate an unmounted fstab mount point: the empty directory stays, but the marker disappears.
+    (ext / storage.STORAGE_MARKER).unlink()
+
+    code, events = world.engine(jobs.status)
+    assert code == jobs.OK
+    found = [e for e in events if isinstance(e, SetupStatus)][-1]
+    assert found.storage_available is False
+    assert found.storage_path == str(ext)
+    assert found.complete is False
+    assert jobs.ready_to_open("aotr") is False
+
+    # Syncing shortcuts must not remove existing shortcuts while disconnected.
+    sync_code, _ = world.engine(jobs.sync_shortcuts)
+    assert sync_code == jobs.OK
+    assert shortcut.is_file()
+
+    # Every mutating/open job fails cleanly without writing anything into the empty mount point.
+    for call in (
+        (jobs.install, "aio-launcher"),
+        (jobs.remove, "aotr"),
+        (jobs.reset,),
+        (jobs.open_program, "aotr"),
+    ):
+        assert world.engine(*call)[0] == jobs.FAILED
+
+    assert list(ext.iterdir()) == []

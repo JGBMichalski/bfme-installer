@@ -83,7 +83,7 @@ class WizardWindow(Adw.ApplicationWindow):
         # The pages of the main view, one for each state of the model.
         self.checking = BusyPage("Checking your setup...")
         self.removing = BusyPage("Removing...")
-        self.start = StartPage(self.controller)
+        self.start = StartPage(self.controller, self.actions)
         self.running = RunningPage(self.controller)
         self.problem = ProblemPage(self.controller, self.actions)
         self.home = HomePage(self.controller, lambda: self.updater.local or "dev")
@@ -165,7 +165,7 @@ class WizardWindow(Adw.ApplicationWindow):
         elif m.state == "running":
             self.running.refresh()
             self.stack.set_visible_child_name("run")
-        elif m.state in ("blocked", "failed"):
+        elif m.state in ("blocked", "failed", "unavailable"):
             self.problem.refresh()
             self.stack.set_visible_child_name("problem")
         else:  # idle, cancelled: the start page

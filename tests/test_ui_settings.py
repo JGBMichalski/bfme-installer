@@ -50,6 +50,12 @@ class RecordedActions:
     def change_option(self, option, value):
         self.asked.append(("change_option", option, value))
 
+    def choose_storage(self):
+        self.asked.append(("choose_storage",))
+
+    def reset_storage(self):
+        self.asked.append(("reset_storage",))
+
 
 def settings_button_labels(Gtk, graphics):
     from bfme_wizard.ui.pages.settings import SettingsPage
@@ -140,3 +146,29 @@ def test_the_settings_file_row_opens_it(gtk):
     rows_titled(page, Adw.ActionRow)["Open settings file"].emit("activated")
 
     assert asked == [("open_config",)]
+
+
+def test_storage_location_row_shows_default_custom_and_disconnected_states(gtk):
+    from gi.repository import Adw
+
+    default_page, asked = settings(status())
+    row = rows_titled(default_page, Adw.ActionRow)["Game environment location"]
+    assert row.get_subtitle().startswith("Default")
+    row_buttons = {b.get_label(): b for b in buttons(row, gtk)}
+    assert "Change..." in row_buttons
+    assert "Use default" not in row_buttons
+    row_buttons["Change..."].emit("clicked")
+    assert asked == [("choose_storage",)]
+
+    custom_page, asked = settings(status(storage_path="/run/media/alice/SSD/BFME"))
+    row = rows_titled(custom_page, Adw.ActionRow)["Game environment location"]
+    assert "/run/media/alice/SSD/BFME" in row.get_subtitle()
+    row_buttons = {b.get_label(): b for b in buttons(row, gtk)}
+    assert "Use default" in row_buttons
+    row_buttons["Use default"].emit("clicked")
+    assert asked == [("reset_storage",)]
+
+    missing_page, _ = settings(status(storage_path="/run/media/alice/SSD/BFME", storage_available=False))
+    rows = rows_titled(missing_page, Adw.ActionRow)
+    assert "(not connected)" in rows["Game environment location"].get_subtitle()
+    assert not rows["Reset game environment"].get_sensitive()

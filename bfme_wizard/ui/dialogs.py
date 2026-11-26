@@ -49,13 +49,17 @@ def confirm(
     action: str,
     on_yes: Callable[[], None],
     cancel: str = "Cancel",
+    destructive: bool = True,
 ) -> Adw.AlertDialog:
-    """Ask before something that cannot be undone. `action` is the label of the destructive button; `on_yes` runs when it
-    is pressed. Closing the dialog or pressing `cancel` does nothing."""
+    """Ask before an action. `action` is the label of the confirm button; `on_yes` runs when it is pressed. Closing the
+    dialog or pressing `cancel` does nothing."""
     dialog = Adw.AlertDialog(heading=heading, body=body)
     dialog.add_response("cancel", cancel)
     dialog.add_response("yes", action)
-    dialog.set_response_appearance("yes", Adw.ResponseAppearance.DESTRUCTIVE)
+    if destructive:
+        dialog.set_response_appearance("yes", Adw.ResponseAppearance.DESTRUCTIVE)
+    else:
+        dialog.set_response_appearance("yes", Adw.ResponseAppearance.SUGGESTED)
     dialog.set_default_response("cancel")
     dialog.set_close_response("cancel")
 
@@ -64,5 +68,53 @@ def confirm(
             on_yes()
 
     dialog.connect("response", answered)
+    dialog.present(window)
+    return dialog
+
+
+def _on_storage_error_response(
+    _dialog: Adw.AlertDialog,
+    response: str,
+    fix: str,
+    on_copy: Callable[[str], None],
+) -> None:
+    """Copy the suggested fix command when the player presses Copy command."""
+    if response == "copy":
+        on_copy(fix)
+
+
+def show_storage_error(
+    window: Gtk.Window,
+    message: str,
+    fix: str | None = None,
+    on_copy: Callable[[str], None] | None = None,
+) -> Adw.AlertDialog:
+    """Explain why a chosen folder cannot hold the game environment, with a copyable fix command when one applies."""
+    extra = None
+
+    if fix:
+        command = Gtk.Label(
+            label=fix,
+            wrap=True,
+            selectable=True,
+            xalign=0,
+            css_classes=["monospace", "card"],
+            margin_top=4,
+            margin_bottom=4,
+        )
+        command.set_margin_start(8)
+        command.set_margin_end(8)
+        extra = command
+
+    dialog = Adw.AlertDialog(heading="Cannot use this folder", body=message, extra_child=extra)
+    dialog.add_response("close", "Close")
+
+    if fix and on_copy is not None:
+        dialog.add_response("copy", "Copy command")
+        dialog.set_response_appearance("copy", Adw.ResponseAppearance.SUGGESTED)
+        dialog.connect("response", _on_storage_error_response, fix, on_copy)
+
+    dialog.set_default_response("close")
+    dialog.set_close_response("close")
     dialog.present(window)
     return dialog

@@ -6,13 +6,15 @@ where things stand when it ends, and its errors.
 
 from __future__ import annotations
 
+import os
 import threading
 from abc import ABC, abstractmethod
+from pathlib import Path
 
 from .config import ConfigError, ConfigFile
 from .context import Context
 from .errors import JobCancelled, SetupError
-from .events import Cancelled, Done, Emit, Error, Log, Progress, SetupStatus, Step
+from .events import Cancelled, Done, Emit, Error, Fix, Log, Progress, SetupStatus, Step
 from .game_environment import GameEnvironment
 from .games import GAMES
 from .graphics import GraphicsCards
@@ -21,6 +23,7 @@ from .menu_shortcuts import MenuShortcuts
 from .paths import Paths
 from .programs import EVERY_PROGRAM, program
 from .proton import Proton
+from .storage import is_portal_path, same_folder, validate_storage
 from .system_check import SystemCheck
 
 OK = 0
@@ -88,21 +91,23 @@ class Job(Context, ABC):
 
     def setup_status(self) -> SetupStatus:
         """Where the setup stands."""
-        ready = self.environment.ready()
+        available = self.paths.storage_available
+        ready = available and self.environment.ready()
         programs = set()
         games = set()
         any_program = False
 
-        for each in EVERY_PROGRAM:
-            if each.installed(self.paths):
-                programs.add(each.key)
+        if available:
+            for each in EVERY_PROGRAM:
+                if each.installed(self.paths):
+                    programs.add(each.key)
 
-                if not each.is_tool:
-                    any_program = True
+                    if not each.is_tool:
+                        any_program = True
 
-        for game in GAMES:
-            if game.installed(self.paths):
-                games.add(game.key)
+            for game in GAMES:
+                if game.installed(self.paths):
+                    games.add(game.key)
 
         return SetupStatus(
             prefix_ready=ready,
@@ -113,6 +118,8 @@ class Job(Context, ABC):
             gpu=self.config.gpu,
             fps_counter=GameEnvironment.fps_counter_on(self.config),
             graphics_cards=GraphicsCards().count,
+            storage_path=str(self.paths.storage) if self.paths.has_custom_storage else "",
+            storage_available=available,
         )
 
     def report_status(self) -> None:
@@ -128,13 +135,45 @@ class Job(Context, ABC):
 
     # The game environment
 
-    def ensure_runner(self) -> Proton:
+    def ensure_storage(self, *, probe: bool = True) -> None:
+        """Verify that a custom storage folder is connected and usable before touching it."""
+        if not self.paths.has_custom_storage:
+            return
+
+        if not is_portal_path(self.paths.storage) and not self.paths.storage_available:
+            raise SetupError(
+                f"The folder '{self.paths.storage}' is not connected. "
+                "If it is on an external drive, connect the drive and try again."
+            )
+
+        problem = validate_storage(
+            self.paths.storage,
+            environ=self.environ,
+            probe=probe,
+            disallow_inside=(self.paths.base,),
+        )
+
+        if problem is not None:
+            if problem.fix:
+                self.emit(Fix("storage", problem.fix))
+
+            raise SetupError(problem.message)
+
+    def _ensure_downloads_dir(self) -> None:
+        """Create the downloads folder without recreating a disconnected custom storage root."""
+        self.paths.downloads.mkdir(parents=not self.paths.has_custom_storage, exist_ok=True)
+
+    def ensure_runner(self, *, probe: bool = True) -> Proton:
         """Proton, ready to run programs. It is the context's Proton from then on."""
-        for folder in (self.paths.base, self.paths.downloads, self.paths.logs):
+        self.ensure_storage(probe=probe)
+
+        for folder in (self.paths.base, self.paths.logs):
             folder.mkdir(parents=True, exist_ok=True)
 
+        self._ensure_downloads_dir()
+
         # Without the 32-bit extensions Proton's container fails silently, so stop here with the fix.
-        check = SystemCheck(self.paths, self.config)
+        check = SystemCheck(self.paths, self.config, environ=self.environ)
 
         if check.flatpak_32bit_missing():
             for line in check.FLATPAK_32BIT_HELP.splitlines():
@@ -149,9 +188,9 @@ class Job(Context, ABC):
         self.proton.ensure(progress, self.cancel, self.emit)
         return self.proton
 
-    def ensure_prefix(self) -> Proton:
+    def ensure_prefix(self, *, probe: bool = True) -> Proton:
         """Proton and a ready game environment with the current settings."""
-        self.ensure_runner()
+        self.ensure_runner(probe=probe)
         self.environment.prepare(self)
         return self.proton
 
@@ -169,12 +208,15 @@ class CheckJob(Job):
     """The system check alone."""
 
     def body(self) -> None:
-        if not SystemCheck(self.paths, self.config).run(self.emit):
+        if not SystemCheck(self.paths, self.config, environ=self.environ).run(self.emit):
             raise SetupError("The system check found a problem.")
 
 
 class SyncShortcutsJob(Job):
     def body(self) -> None:
+        if not self.paths.storage_available:
+            return
+
         if not MenuShortcuts(self.paths, self.environ).sync(self.emit):
             raise SetupError("The shortcuts could not be updated.")
 
@@ -194,7 +236,7 @@ class PrepareJob(Job):
     def body(self) -> None:
         self.start("doctor")
 
-        if not SystemCheck(self.paths, self.config).run(self.emit):
+        if not SystemCheck(self.paths, self.config, environ=self.environ).run(self.emit):
             raise SetupError("Your system needs a change first. Fix the problems above, then try again.")
 
         self.done("doctor")
@@ -227,11 +269,12 @@ class InstallJob(Job):
 
     def body(self) -> None:
         chosen = program(self.key)
-        self.need_prefix()
 
         with self.lock():
-            for folder in (self.paths.downloads, self.paths.logs):
-                folder.mkdir(parents=True, exist_ok=True)
+            self.ensure_storage(probe=False)
+            self.need_prefix()
+            self.paths.logs.mkdir(parents=True, exist_ok=True)
+            self._ensure_downloads_dir()
 
             lines = chosen.run_install(self)
             step_ids = []
@@ -260,6 +303,7 @@ class RemoveJob(Job):
 
     def body(self) -> None:
         with self.lock():
+            self.ensure_storage(probe=False)
             program(self.key).remove(self)
             MenuShortcuts(self.paths, self.environ).sync(self.emit)
             self.finish()
@@ -292,11 +336,58 @@ class ChangeOptionJob(Job):
             self.emit(Done())
 
 
+class SetStorageJob(Job):
+    """Save a custom folder for the game environment and downloads, or return to the default."""
+
+    def __init__(self, path: Path | None, *args, **kwargs) -> None:
+        """Create a job that switches storage to `path`, or back to the default when None."""
+        super().__init__(*args, **kwargs)
+        self.target = path
+
+    def body(self) -> None:
+        """Validate and persist the chosen storage folder, then report the updated setup status."""
+        with self.lock():
+            config = ConfigFile(self.paths.config)
+            env = os.environ if self.environ is None else self.environ
+
+            if self.target is None or same_folder(self.target, self.paths.base):
+                if env.get("BFME_STORAGE_DIR", "").strip():
+                    # Override an environment variable explicitly so "Use default" takes effect.
+                    config.save("BFME_STORAGE_DIR", "")
+                else:
+                    config.delete("BFME_STORAGE_DIR")
+
+                self.paths.clear_storage_marker()
+                self.emit(Log("Game environment location: default."))
+            else:
+                problem = validate_storage(
+                    self.target,
+                    environ=self.environ,
+                    disallow_inside=(self.paths.base, self.paths.prefix),
+                )
+
+                if problem is not None:
+                    if problem.fix:
+                        self.emit(Fix("storage", problem.fix))
+
+                    raise SetupError(problem.message)
+
+                config.save("BFME_STORAGE_DIR", str(self.target))
+                self.emit(Log(f"Game environment location: {self.target}."))
+
+            self.paths = Paths.of(self.environ)
+            self.paths.mark_storage()
+            self.environment = GameEnvironment(self.paths)
+            self.report_status()
+            self.emit(Done())
+
+
 class ResetJob(Job):
     """Delete the game environment, with every game and program in it."""
 
     def body(self) -> None:
         with self.lock():
+            self.ensure_storage(probe=False)
             self.environment.reset(self)
             MenuShortcuts(self.paths, self.environ).sync(self.emit)
 
@@ -313,12 +404,14 @@ class OpenJob(Job):
     def body(self) -> None:
         chosen = program(self.key)
 
-        # The AIO Launcher and the Arena install themselves when they are opened.
-        if not chosen.prepare_installs and not chosen.installed(self.paths):
-            raise SetupError(f"{chosen.title} is not installed.")
-
         with self.lock():
-            self.ensure_prefix()
+            self.ensure_storage(probe=False)
+
+            # The AIO Launcher and the Arena install themselves when they are opened.
+            if not chosen.prepare_installs and not chosen.installed(self.paths):
+                raise SetupError(f"{chosen.title} is not installed.")
+
+            self.ensure_prefix(probe=False)
             chosen.prepare_to_open(self)
 
         chosen.open(self)
@@ -359,6 +452,10 @@ class Engine:
     def change_option(self, option: str, value: str | int, emit: Emit, cancel: threading.Event | None = None) -> int:
         return ChangeOptionJob(option, value, emit, cancel, self.environ).run()
 
+    def set_storage(self, path: Path | None, emit: Emit, cancel: threading.Event | None = None) -> int:
+        """Run SetStorageJob to change or reset the game environment location."""
+        return SetStorageJob(path, emit, cancel, self.environ).run()
+
     def reset(self, emit: Emit, cancel: threading.Event | None = None) -> int:
         return ResetJob(emit, cancel, self.environ).run()
 
@@ -369,7 +466,7 @@ class Engine:
         """Whether a shortcut can start this program without the wizard: the game environment is ready and the program is
         in it."""
         paths = Paths.of(self.environ)
-        return GameEnvironment(paths).ready() and program(key).installed(paths)
+        return paths.storage_available and GameEnvironment(paths).ready() and program(key).installed(paths)
 
     def setup_complete(self) -> bool:
         job = StatusJob(lambda _event: None, None, self.environ)

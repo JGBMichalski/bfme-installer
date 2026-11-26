@@ -284,8 +284,11 @@ class AgeOfTheRing(Program):
         self._need_free_space(paths, need - already)
 
     def _need_free_space(self, paths: Paths, need: int) -> None:
-        paths.base.mkdir(parents=True, exist_ok=True)
-        free = shutil.disk_usage(paths.base).free
+        if paths.has_custom_storage and not paths.storage_available:
+            raise SetupError(f"The folder '{paths.storage}' was not found. Connect the drive and try again.")
+
+        paths.storage.mkdir(parents=True, exist_ok=True)
+        free = shutil.disk_usage(paths.storage).free
 
         if need > free:
             raise SetupError(

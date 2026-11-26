@@ -122,3 +122,29 @@ def test_a_wrong_value_is_refused(path, text, message):
 
     with pytest.raises(ConfigError, match=re.escape(message)):
         ConfigFile(path).load({})
+
+
+def test_storage_dir_is_loaded_saved_with_spaces_and_deleted(path):
+    target = "/run/media/alice/My External SSD/BFME"
+    ConfigFile(path).save("BFME_GRAPHICS", "opengl")
+    ConfigFile(path).save("BFME_STORAGE_DIR", target)
+
+    config = ConfigFile(path).load({})
+    assert str(config.storage_dir) == target
+
+    ConfigFile(path).delete("BFME_STORAGE_DIR")
+    config = ConfigFile(path).load({})
+    assert config.storage_dir is None
+    assert config.graphics == "opengl"
+
+
+def test_relative_storage_dir_is_refused(path):
+    path.write_text("BFME_STORAGE_DIR=relative/folder\n")
+
+    with pytest.raises(ConfigError, match='BFME_STORAGE_DIR must be an absolute path, not "relative/folder".'):
+        ConfigFile(path).load({})
+
+
+def test_save_refuses_newlines(path):
+    with pytest.raises(ConfigError, match="cannot contain a newline"):
+        ConfigFile(path).save("BFME_STORAGE_DIR", "/a\n/b")

@@ -170,9 +170,26 @@ do_uninstall() {
   flatpak remote-delete --user --force "$REMOTE_NAME" >/dev/null 2>&1 || true
   if [ "$PURGE" = "1" ]; then
     local data="${HOME:-}/.var/app/$APP_ID"
+    local config="$data/data/bfme-installer/config.env"
+    local custom_storage=""
+    if [ -r "$config" ]; then
+      custom_storage="$(sed -n 's/^[[:space:]]*\(export[[:space:]]\+\)\?BFME_STORAGE_DIR=//p' "$config" | tail -n 1)"
+      custom_storage="${custom_storage#"${custom_storage%%[![:space:]]*}"}"
+      custom_storage="${custom_storage%"${custom_storage##*[![:space:]]}"}"
+      case "$custom_storage" in
+        \"*\") custom_storage="${custom_storage#\"}"; custom_storage="${custom_storage%\"}" ;;
+        \'*\') custom_storage="${custom_storage#\'}"; custom_storage="${custom_storage%\'}" ;;
+      esac
+    fi
     if [ -n "${HOME:-}" ] && [ -d "$data" ]; then
       say "Deleting $data (the setup, Proton and any games installed through it)"
       rm -rf -- "$data"
+    fi
+    if [ -n "$custom_storage" ]; then
+      case "$custom_storage" in
+        "$data"|"$data"/*) ;;
+        *) say "Left in place: your custom storage folder ($custom_storage). Delete it yourself if you no longer need it." ;;
+      esac
     fi
   else
     say "Your data is kept in ~/.var/app/$APP_ID. Add --purge to delete it, games included."

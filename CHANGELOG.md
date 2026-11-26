@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.0]
+
+### Added
+
+- You can choose a custom location for the game environment and downloads (such as an external drive formatted with a Linux filesystem) on the start page or in Settings, or set `BFME_STORAGE_DIR` in `config.env`.
+- Settings can edit entries in a game's `Options.ini` directly.
+
 ## [3.0.2]
 
 ### Added

@@ -72,6 +72,21 @@ def test_the_report_says_whether_the_arenas_overlay_can_start(tmp_path):
     assert "Arena overlay: unknown\n" in Diagnostics(paths.logs).report("dev", m)
 
 
+def test_the_report_names_custom_storage_and_its_state(tmp_path):
+    ext = tmp_path / "ext"
+    ext.mkdir()
+    m = SetupModel()
+
+    assert "Storage: default\n" in Diagnostics(tmp_path, paths=Paths(tmp_path / "data")).report("dev", m)
+    report_ext = Diagnostics(tmp_path, paths=Paths(tmp_path / "data", ext)).report("dev", m)
+    assert f"Storage: {ext}" in report_ext
+
+    missing = tmp_path / "unplugged"
+    report_missing = Diagnostics(tmp_path, paths=Paths(tmp_path / "data", missing)).report("dev", m)
+    assert f"Storage: {missing} (not connected)\n" in report_missing
+    assert "Arena overlay: unknown (storage not connected)\n" in report_missing
+
+
 def test_a_report_before_any_check_or_log_still_works(tmp_path):
     report = Diagnostics(tmp_path).report("dev", SetupModel())
     assert "(not run yet)" in report

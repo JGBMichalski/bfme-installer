@@ -72,6 +72,7 @@ The buttons in the top right corner of the home screen open:
 **Settings** (the gear button, on every page) can:
 
 - run the system checks again and give you the fix for anything that fails;
+- choose where the game environment and downloads are stored;
 - switch the graphics between Vulkan (the default) and OpenGL, choose the graphics card on a computer with two, and show an FPS counter;
 - copy a diagnostics report for a bug report (read it first, it can contain your home folder name);
 - open the logs folder and the settings file;
@@ -90,6 +91,7 @@ If the games are slow or won't start on an older graphics card, try OpenGL.
 | `BFME_EXTRA_ENV` | Extra environment variables for the programs, such as `DXVK_HUD=fps`. |
 | `BFME_PROTONPATH` | A Proton to use instead of the built-in one. |
 | `BFME_KEEP_AOTR_DOWNLOAD` | `1` keeps the Age of the Ring download after installing it. |
+| `BFME_STORAGE_DIR` | A custom folder for the game environment and downloads (must be on a Linux filesystem such as ext4 or btrfs). |
 
 ## Contributing
 

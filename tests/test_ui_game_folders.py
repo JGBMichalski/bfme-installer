@@ -69,3 +69,17 @@ def test_its_rows_open_its_program_folder_and_its_lowercase_maps_folder(gtk, tmp
         row.emit("activated")
     assert opened == [drive / "AgeoftheRing", user / "maps"]
     assert [g.get_title() for g in groups(page)] == ["Age of the Ring"]  # the games are separate
+
+
+def test_disconnected_storage_says_not_connected_instead_of_no_games(gtk, tmp_path):
+    from gi.repository import Adw
+
+    missing = tmp_path / "unplugged & gone"
+    (tmp_path / "config.env").write_text(f"BFME_STORAGE_DIR={missing}\n", encoding="utf-8")
+
+    page = folders_page(tmp_path, [])
+
+    status_pages = [w for w in descendants(page.view) if isinstance(w, Adw.StatusPage)]
+    assert len(status_pages) == 1
+    assert status_pages[0].get_title() == "Game environment not connected"
+    assert "unplugged &amp; gone" in status_pages[0].get_description()

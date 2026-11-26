@@ -211,7 +211,7 @@ def test_nothing_on_any_page_is_under_them_at_any_size_the_window_can_have(win, 
     across, down = gtk.Orientation.HORIZONTAL, gtk.Orientation.VERTICAL
     least_w = page.measure(across, -1)[0]
     least_h = page.measure(down, least_w)[0]  # the smallest the window can be made, as it is now
-    for state in ("checking", "idle", "running", "cancelled", "failed", "blocked", "removing", "done"):
+    for state in ("checking", "idle", "running", "cancelled", "failed", "blocked", "unavailable", "removing", "done"):
         win.model.state = state
         win.model.removing = "arena" if state == "removing" else None
         win.render()
@@ -273,7 +273,9 @@ def test_the_old_menu_button_is_gone(win, gtk):
     assert not [w for w in descendants(win.root_page.get_child()) if isinstance(w, gtk.MenuButton)]
 
 
-@pytest.mark.parametrize("state", ["checking", "idle", "running", "cancelled", "failed", "blocked", "removing", "done"])
+@pytest.mark.parametrize(
+    "state", ["checking", "idle", "running", "cancelled", "failed", "blocked", "unavailable", "removing", "done"]
+)
 def test_settings_is_always_there_and_the_other_two_belong_to_the_home_screen(win, gtk, state):
     win.model.begin_plan(["aio-launcher"])  # the run page shows a step of the plan
     win.model.state = state
@@ -589,3 +591,108 @@ def test_a_download_of_unknown_size_shows_its_speed_alone(win):
 
     win.render()
     assert win.running.note.get_text() == "640 KB/s"
+
+
+# Custom storage location
+
+
+def test_unavailable_storage_shows_reconnect_page_escapes_markup_and_clears_corner_buttons(make_window, gtk):
+    path = "/run/media/alice/Games & Mods <SSD>/BFME"
+    win = make_window(
+        installed=status(storage_path=path, storage_available=False),
+        state="unavailable",
+    )
+
+    assert win.stack.get_visible_child_name() == "problem"
+    assert win.problem.view.get_title() == "Game environment not connected"
+    assert "Games &amp; Mods &lt;SSD&gt;" in win.problem.view.get_description()
+    assert {b.get_label() for b in buttons(win.problem.view, gtk)} == {"Try again", "Change location", "Use default"}
+
+    rect = layout(win, 640, 560)
+    bx, by, bw, bh = rect(corner_buttons(win, gtk)["Settings"])
+    for what, (x, y, w, h) in things_on_the_page(win, rect, gtk):
+        assert not (x < bx + bw and bx < x + w and y < by + bh and by < y + h), f"{what} overlaps Settings button"
+
+
+def test_use_default_from_disconnected_screen_asks_for_confirmation(make_window, gtk, dialogs):
+    win = make_window(
+        installed=status(storage_path="/run/media/alice/SSD/BFME", storage_available=False),
+        state="unavailable",
+    )
+    asked = []
+    win.controller.set_storage = lambda path, on_done: asked.append(path) or True
+
+    use_default = {b.get_label(): b for b in buttons(win.problem.view, gtk)}["Use default"]
+    use_default.emit("clicked")
+
+    assert asked == []
+    dialog = dialogs[-1]
+    assert dialog.get_heading() == "Change game environment location?"
+    assert "shortcuts" in dialog.get_body()
+    dialog.emit("response", "yes")
+    assert asked == [None]
+
+
+def test_changing_storage_confirms_when_environment_is_ready_and_skips_noops(
+    make_window, dialogs, tmp_path, monkeypatch
+):
+    from bfme_wizard.engine import storage
+
+    mountinfo = tmp_path / "mountinfo"
+    mountinfo.write_text("1 0 0:1 / / rw - ext4 /dev/sda1 rw\n")
+    monkeypatch.setattr(storage, "MOUNTINFO", mountinfo)
+
+    ext = tmp_path / "ext"
+    ext.mkdir()
+    win = make_window(installed=status("aio-launcher", prefix_ready=True))
+    asked = []
+    win.controller.set_storage = lambda path, on_done: asked.append(path) or True
+
+    # No-op: already using default.
+    win.actions.change_storage(None)
+    assert dialogs == [] and asked == []
+
+    # Valid new folder asks for confirmation first.
+    win.actions.change_storage(ext)
+    assert asked == []
+    dialog = dialogs[-1]
+    assert dialog.get_heading() == "Change game environment location?"
+    assert "not be moved or deleted" in dialog.get_body()
+    assert "shortcuts" in dialog.get_body()
+    dialog.emit("response", "yes")
+    assert asked == [ext]
+
+
+def test_changing_storage_rejects_portal_path_before_confirmation(make_window, dialogs, monkeypatch):
+    from pathlib import Path
+
+    from bfme_wizard.engine import storage
+
+    monkeypatch.setattr(storage, "portal_host_path", lambda _p: "/home/alice/BFME")
+    win = make_window(installed=status("aio-launcher", prefix_ready=True))
+
+    win.actions.change_storage(Path("/run/user/1000/doc/abc123/BFME"))
+
+    dialog = dialogs[-1]
+    assert dialog.get_heading() == "Cannot use this folder"
+    assert "direct access" in dialog.get_body()
+    assert dialog.get_response_label("copy") == "Copy command"
+
+
+def test_blocked_storage_check_in_flatpak_asks_to_restart_and_offers_change_location(make_window, gtk, monkeypatch):
+    from bfme_wizard.engine.events import Check, Fix
+
+    monkeypatch.setenv("FLATPAK_ID", "com.jgbmichalski.BfmeInstaller")
+    win = make_window(installed=status(), state="blocked")
+    win.model.feed_event(Check("storage", "fail", "BFME Installer does not have direct access to that folder."))
+    win.model.feed_event(
+        Fix("storage", "flatpak override --user --filesystem=/data/bfme com.jgbmichalski.BfmeInstaller")
+    )
+    win.render()
+
+    assert win.problem.view.get_title() == "Game environment location cannot be used"
+    assert {b.get_label() for b in buttons(win.problem.view, gtk) if b.get_label()} == {
+        "Close",
+        "Change location",
+        "Use default",
+    }

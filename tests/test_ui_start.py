@@ -97,3 +97,40 @@ def test_the_button_installs_what_is_ticked(start):
     page._checks["aotr"].set_active(True)
     page.button.emit("clicked")
     assert asked == [("aio-launcher", "aotr")]
+
+
+def test_install_location_shows_before_environment_is_ready_and_hides_after(gtk):
+    from bfme_wizard.ui.pages.start import StartPage
+
+    asked = []
+
+    class Actions:
+        def choose_storage(self):
+            asked.append("choose")
+
+        def reset_storage(self):
+            asked.append("reset")
+
+    c = idle_controller()
+    page = StartPage(c, Actions())
+    c.model.status = status()
+    page.enter()
+
+    assert page.location_group.get_visible() is True
+    assert page.location_row.get_subtitle().startswith("Default")
+    assert page.reset_location_button.get_visible() is False
+
+    page.change_location_button.emit("clicked")
+    assert asked == ["choose"]
+
+    c.model.status = status(storage_path="/run/media/alice/SSD/BFME")
+    page.refresh()
+    assert "/run/media/alice/SSD/BFME" in page.location_row.get_subtitle()
+    assert page.reset_location_button.get_visible() is True
+
+    page.reset_location_button.emit("clicked")
+    assert asked == ["choose", "reset"]
+
+    c.model.status = status(prefix_ready=True, storage_path="/run/media/alice/SSD/BFME")
+    page.refresh()
+    assert page.location_group.get_visible() is False

@@ -14,6 +14,7 @@ from .graphics import Graphics
 from .overlay_pattern import OverlayPattern
 from .paths import Paths
 from .programs import ARENA
+from .storage import is_portal_path, validate_storage
 
 
 class SystemCheck:
@@ -37,10 +38,17 @@ class SystemCheck:
         ]
     )
 
-    def __init__(self, paths: Paths, config: Config, lib_root: Path | None = None) -> None:
+    def __init__(
+        self,
+        paths: Paths,
+        config: Config,
+        lib_root: Path | None = None,
+        environ: dict[str, str] | None = None,
+    ) -> None:
         self.paths = paths
         self.config = config
         self.lib_root = lib_root or self.LIB_ROOT
+        self.environ = environ
 
     def flatpak_32bit_missing(self) -> bool:
         """Whether the 32-bit Flatpak extensions are missing. Flatpak does not install them for apps outside Flathub, and
@@ -166,17 +174,51 @@ class SystemCheck:
 
         checks.append(self._graphics_check())
 
-        if GameEnvironment(paths).ready() and ARENA.installed(paths):
+        if paths.storage_available and GameEnvironment(paths).ready() and ARENA.installed(paths):
             checks.append(self._d3d9_check())
 
-        free_gb = shutil.disk_usage(self._existing_parent(paths.base)).free // (1024**3)
+        storage_fix: str | None = None
+        storage_ok = True
 
-        if free_gb >= self.MIN_FREE_GB:
-            checks.append(Check("disk", "ok", f"free disk space: {free_gb} GB (need about {self.MIN_FREE_GB} GB)"))
-        else:
-            checks.append(
-                Check("disk", "warn", f"less than {self.MIN_FREE_GB} GB free where the data goes ({paths.base})")
-            )
+        if paths.has_custom_storage:
+            if not is_portal_path(paths.storage) and not paths.storage_available:
+                storage_ok = False
+                checks.append(
+                    Check(
+                        "storage",
+                        "fail",
+                        f"The folder '{paths.storage}' is not connected. "
+                        "If it is on an external drive, connect the drive and try again.",
+                    )
+                )
+            else:
+                problem = validate_storage(paths.storage, environ=self.environ, disallow_inside=(paths.base,))
+
+                if problem is not None:
+                    storage_ok = False
+                    checks.append(Check("storage", "fail", problem.message))
+                    storage_fix = problem.fix
+                else:
+                    checks.append(Check("storage", "ok", f"game environment location: {paths.storage}"))
+
+        if storage_ok:
+            try:
+                free_gb = shutil.disk_usage(self._existing_parent(paths.storage)).free // (1024**3)
+            except OSError:
+                checks.append(Check("disk", "warn", f"could not check free disk space for {paths.storage}"))
+            else:
+                if free_gb >= self.MIN_FREE_GB:
+                    checks.append(
+                        Check("disk", "ok", f"free disk space: {free_gb} GB (need about {self.MIN_FREE_GB} GB)")
+                    )
+                else:
+                    checks.append(
+                        Check(
+                            "disk",
+                            "warn",
+                            f"less than {self.MIN_FREE_GB} GB free where the data goes ({paths.storage})",
+                        )
+                    )
 
         # A Flatpak cannot see the host's firewall services.
         checks.append(
@@ -207,6 +249,9 @@ class SystemCheck:
                     emit(Log(f"         {line}"))
 
                 emit(Fix("flatpak-32bit", self.flatpak_32bit_fix()))
+
+            if check.id == "storage" and check.level == "fail" and storage_fix:
+                emit(Fix("storage", storage_fix))
 
         if fails:
             emit(Log(f"{fails} problem(s) must be fixed first."))

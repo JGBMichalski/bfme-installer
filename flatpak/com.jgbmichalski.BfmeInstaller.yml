@@ -22,6 +22,9 @@ finish-args:
   - --allow=per-app-dev-shm         # Wine server shared memory
   - --filesystem=xdg-data/umu:create   # umu's runtime location
   - --filesystem=xdg-data/applications:create
+  - --filesystem=/run/media            # external drives (Fedora, Arch, SteamOS, openSUSE)
+  - --filesystem=/media                # external drives (Ubuntu, Debian, Mint)
+  - --filesystem=/mnt                  # manually mounted drives
   - --env=PATH=/app/bin:/usr/bin
   - --env=XDG_DATA_DIRS=/app/share:/usr/lib/extensions/vulkan/share:/usr/share:/usr/share/runtime/share:/run/host/user-share:/run/host/share:/usr/lib/pressure-vessel/overrides/share
 

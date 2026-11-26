@@ -34,17 +34,55 @@ class ProblemPage:
 
         if self.controller.model.state == "blocked":
             self._blocked()
+        elif self.controller.model.state == "unavailable":
+            self._unavailable()
         else:
             self._failed()
 
-    def _blocked(self) -> None:
+    def _unavailable(self) -> None:
+        """Render the page shown when a custom storage drive is disconnected."""
         m = self.controller.model
-        self.view.set_icon_name(first_icon("dialog-warning-symbolic", "dialog-error-symbolic"))
-        self.view.set_title("Your system needs a change")
+        path = GLib.markup_escape_text(m.known.storage_path or "the configured folder")
+        self.view.set_icon_name(first_icon("drive-harddisk-symbolic", "folder-symbolic", "dialog-warning-symbolic"))
+        self.view.set_title("Game environment not connected")
         self.view.set_description(
-            "Only your system can install these, and this app is not allowed to. "
-            "Run each command in a terminal, then press Recheck."
+            f"The folder {path} is not connected.\n\n"
+            "If it is on an external drive, connect the drive and press Try again."
         )
+        self.box.append(pill("Try again", self.controller.start))
+        others = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+        others.append(pill("Change location", self.actions.choose_storage, suggested=False))
+        others.append(pill("Use default", self.actions.reset_storage, suggested=False))
+        self.box.append(others)
+
+    def _blocked(self) -> None:
+        """Render the page shown when one or more required system checks failed."""
+        m = self.controller.model
+        failed_ids = {cid for cid, check in m.checks.items() if check.level == "fail"}
+        storage_failed = "storage" in failed_ids
+        only_storage = failed_ids == {"storage"}
+
+        self.view.set_icon_name(first_icon("dialog-warning-symbolic", "dialog-error-symbolic"))
+        self.view.set_title(
+            "Game environment location cannot be used" if only_storage else "Your system needs a change"
+        )
+
+        if only_storage and "storage" in m.fixes:
+            description = (
+                "This app does not have direct access to that folder. "
+                "Run the command below in a terminal, or choose another folder."
+            )
+        elif only_storage:
+            description = (
+                "The chosen game environment folder cannot be used. Connect the drive, or choose another folder."
+            )
+        else:
+            description = (
+                "Only your system can install these, and this app is not allowed to. "
+                "Run each command in a terminal, then press Recheck."
+            )
+
+        self.view.set_description(description)
         problems = m.problems
 
         if problems:
@@ -57,14 +95,12 @@ class ProblemPage:
         elif m.error:
             self.box.append(Gtk.Label(label=m.error.message, wrap=True))
 
-        missing_32bit = False
+        # A running Flatpak mounts extensions and filesystem overrides at launch only. A fresh start is needed.
+        needs_restart = bool(os.environ.get("FLATPAK_ID")) and (
+            "flatpak-32bit" in failed_ids or (storage_failed and "storage" in m.fixes)
+        )
 
-        for check_id, check in m.checks.items():
-            if check_id == "flatpak-32bit" and check.level == "fail":
-                missing_32bit = True
-
-        # A running Flatpak mounts extensions at launch only. A fresh start is needed.
-        if os.environ.get("FLATPAK_ID") and missing_32bit:
+        if needs_restart:
             self.box.append(
                 Gtk.Label(
                     label="After the command finishes, close this window and open BFME Installer again.", wrap=True
@@ -73,6 +109,12 @@ class ProblemPage:
             self.box.append(pill("Close", self.actions.quit))
         else:
             self.box.append(pill("Recheck", self.controller.recheck))
+
+        if storage_failed:
+            others = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+            others.append(pill("Change location", self.actions.choose_storage, suggested=False))
+            others.append(pill("Use default", self.actions.reset_storage, suggested=False))
+            self.box.append(others)
 
     def _failed(self) -> None:
         m = self.controller.model

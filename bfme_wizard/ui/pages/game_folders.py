@@ -30,6 +30,17 @@ class GameFoldersPage:
         # A game that is not installed has no folders to open, so it has no group.
         paths = Paths.of()
 
+        if not paths.storage_available:
+            location = GLib.markup_escape_text(str(paths.storage))
+            self.view.set_content(
+                Adw.StatusPage(
+                    title="Game environment not connected",
+                    description=f"The folder {location} is not connected. Connect the drive, then open Game folders again.",
+                    icon_name=first_icon("drive-harddisk-symbolic", "folder-symbolic", "folder-open-symbolic"),
+                )
+            )
+            return
+
         for game in GAMES:
             if not game.has_folders(paths):
                 continue

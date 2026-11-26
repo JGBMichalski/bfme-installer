@@ -1,6 +1,7 @@
 """engine.system_check: the system check."""
 
 from collections import namedtuple
+from pathlib import Path
 
 import pytest
 
@@ -353,3 +354,77 @@ def test_before_the_game_environment_is_ready_there_is_no_d3d9_check(tmp_path, p
     (paths.prefix / GameEnvironment.CREATING_MARKER).touch()
 
     assert d3d9_checks(tmp_path, paths) == (True, [])
+
+
+# Custom storage location
+
+
+def test_custom_storage_is_checked_and_disk_space_is_measured_there(tmp_path, probe, monkeypatch):
+    from bfme_wizard.engine import storage
+
+    ext = tmp_path / "ext"
+    ext.mkdir()
+    mountinfo = tmp_path / "mountinfo"
+    mountinfo.write_text(f"1 0 0:1 / / rw - ext4 /dev/sda1 rw\n2 1 0:2 / {ext} rw - ext4 /dev/sdb1 rw\n")
+    monkeypatch.setattr(storage, "MOUNTINFO", mountinfo)
+    paths = Paths(tmp_path / "data", ext)
+    asked = []
+    monkeypatch.setattr(doctor.shutil, "disk_usage", lambda path: asked.append(path) or Usage(0, 0, 100 * 1024**3))
+    ok, events = run(paths, Config(), lib_root(tmp_path, LD, GL32))
+
+    assert ok is True
+    assert asked == [ext]
+    assert Check("storage", "ok", f"game environment location: {ext}") in events
+
+
+def test_missing_custom_storage_fails_the_check(tmp_path, probe):
+    missing = tmp_path / "unplugged"
+    paths = Paths(tmp_path / "data", missing)
+
+    ok, events = run(paths, Config(), lib_root(tmp_path, LD, GL32))
+
+    assert ok is False
+    checks = {e.id: e for e in events if isinstance(e, Check)}
+    assert checks["storage"].level == "fail"
+    assert "disk" not in checks
+
+
+def test_ntfs_custom_storage_fails_without_running_disk_check(tmp_path, probe, monkeypatch):
+    from bfme_wizard.engine import storage
+
+    ext = tmp_path / "ntfs-usb"
+    ext.mkdir()
+    mountinfo = tmp_path / "mountinfo"
+    mountinfo.write_text(f"1 0 0:1 / / rw - ext4 /dev/sda1 rw\n2 1 0:2 / {ext} rw - ntfs3 /dev/sdb1 rw\n")
+    monkeypatch.setattr(storage, "MOUNTINFO", mountinfo)
+    paths = Paths(tmp_path / "data", ext)
+
+    ok, events = run(paths, Config(), lib_root(tmp_path, LD, GL32))
+
+    assert ok is False
+    checks = {e.id: e for e in events if isinstance(e, Check)}
+    assert checks["storage"].level == "fail"
+    assert "disk" not in checks
+
+
+def test_disk_usage_oserror_warns_instead_of_crashing(tmp_path, paths, probe, monkeypatch):
+    monkeypatch.setattr(doctor.shutil, "disk_usage", lambda _p: (_ for _ in ()).throw(OSError("stale mount")))
+
+    ok, events = run(paths, Config(), lib_root(tmp_path, LD, GL32))
+
+    assert ok is True
+    checks = {e.id: e for e in events if isinstance(e, Check)}
+    assert checks["disk"].level == "warn"
+
+
+def test_portal_custom_storage_emits_a_flatpak_override_fix(tmp_path, probe, monkeypatch):
+    from bfme_wizard.engine import storage
+
+    monkeypatch.setattr(storage, "portal_host_path", lambda _p: "/games/bfme")
+    paths = Paths(tmp_path / "data", Path("/run/user/1000/doc/abc123/bfme"))
+
+    ok, events = run(paths, Config(), lib_root(tmp_path, LD, GL32))
+
+    assert ok is False
+    expected = Fix("storage", "flatpak override --user --filesystem=/games/bfme com.jgbmichalski.BfmeInstaller")
+    assert expected in events

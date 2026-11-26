@@ -205,6 +205,22 @@ def test_the_settings_are_applied_once_per_version(env, paths):
     assert umu_calls(env) == [IMPORT]
 
 
+def test_settings_reapply_when_adopted_prefix_uses_a_different_graphics_backend(env, paths):
+    make_prefix(paths)
+
+    GameEnvironment(paths).apply_settings(context(paths, [].append, config=Config(graphics="opengl")))
+    assert umu_calls(env) == [IMPORT]
+
+    # Same backend skips re-import.
+    GameEnvironment(paths).apply_settings(context(paths, [].append, config=Config(graphics="opengl")))
+    assert umu_calls(env) == []
+
+    # Switching config to Vulkan (or adopting an OpenGL prefix under Vulkan) re-applies registry overrides.
+    GameEnvironment(paths).apply_settings(context(paths, [].append, config=Config(graphics="vulkan")))
+    assert umu_calls(env) == [IMPORT]
+    assert Path(env["REG_COPY"]).read_bytes().decode("ascii") == REG_FILE["vulkan"]
+
+
 @pytest.mark.parametrize("backend", ["vulkan", "opengl"])
 def test_when_the_import_fails_they_are_set_one_by_one(env, paths, monkeypatch, backend):
     make_prefix(paths)

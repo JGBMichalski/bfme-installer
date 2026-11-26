@@ -68,19 +68,24 @@ class FakeJobs:
 
     def report(self, emit):
         installed = []
+        available = not self.has("storage-missing")
 
-        for key in (*PROGRAMS, "workshop", "mission-control", "bfme2"):
-            if self.has(key):
-                installed.append(key)
+        if available:
+            for key in (*PROGRAMS, "workshop", "mission-control", "bfme2"):
+                if self.has(key):
+                    installed.append(key)
 
+        custom = self.saved("storage", "")
         emit(
             status(
                 *installed,
-                prefix_ready=self.has("prefix"),
+                prefix_ready=available and self.has("prefix"),
                 graphics=self.saved("graphics", "vulkan"),
                 gpu=self.saved("option-gpu", "auto"),
                 fps_counter=self.saved("option-fps-counter", "0") == "1",
                 graphics_cards=2 if self.has("two-cards") else 1,
+                storage_path=custom,
+                storage_available=available,
             )
         )
 
@@ -219,6 +224,26 @@ class FakeJobs:
     def change_option(self, option, value, emit, cancel=None):
         self.calls.append(f"change_option {option} {value}")
         (self.dir / f"option-{option}").write_text(str(value))
+        self.report(emit)
+        emit(Done())
+        return 0
+
+    def set_storage(self, path, emit, cancel=None):
+        self.calls.append(f"set_storage {path}")
+
+        if path is not None and self.has("storage-portal"):
+            emit(Fix("storage", f"flatpak override --user --filesystem={path} com.jgbmichalski.BfmeInstaller"))
+            return self.fail(emit, None, "BFME Installer does not have direct access to that folder.")
+
+        if path is not None and self.has("storage-fails"):
+            return self.fail(emit, None, "Drive uses NTFS.")
+
+        if path is None:
+            self.unflag("storage", "storage-missing")
+        else:
+            (self.dir / "storage").write_text(str(path))
+            self.unflag("storage-missing")
+
         self.report(emit)
         emit(Done())
         return 0

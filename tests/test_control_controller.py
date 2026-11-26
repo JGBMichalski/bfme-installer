@@ -555,3 +555,72 @@ def test_a_setting_is_refused_while_the_setup_runs(fake):
     fake.c.model.state = "running"
 
     assert not fake.c.set_option("fps-counter", 1)
+
+
+# Custom storage location
+
+
+def test_disconnected_storage_enters_unavailable_without_touching_shortcuts_or_reinstalling(fake):
+    fake.flag("prefix", "aio-launcher", "storage-missing")
+    (fake.jobs.dir / "storage").write_text("/run/media/alice/SSD/BFME")
+    fake.c = fake.controller(offer="aotr")
+
+    fake.run_until("unavailable", fake.c.start)
+
+    assert fake.c.model.known.storage_path == "/run/media/alice/SSD/BFME"
+    assert not fake.c.model.known.storage_available
+    assert fake.calls(raw=True) == ["status"]  # no sync_shortcuts, no install
+
+
+def test_set_storage_saves_folder_and_refreshes_status(fake):
+    from pathlib import Path
+
+    fake.run_until("idle", fake.c.start)
+    results = []
+
+    fake.run_until(
+        "idle",
+        lambda: fake.c.set_storage(
+            Path("/run/media/alice/SSD/BFME"), lambda ok, err, fix: results.append((ok, err, fix))
+        ),
+    )
+
+    assert results == [(True, None, None)]
+    assert fake.c.model.known.storage_path == "/run/media/alice/SSD/BFME"
+
+
+def test_set_storage_failure_reports_error_and_fix_without_mutating_model(fake):
+    from pathlib import Path
+
+    from bfme_wizard.engine.events import Error
+
+    fake.flag("storage-portal")
+    fake.run_until("idle", fake.c.start)
+    original_error = Error("runner", "previous failure")
+    fake.c.model.error = original_error
+    results = []
+
+    fake.run_until(
+        "idle",
+        lambda: fake.c.set_storage(Path("/home/alice/BFME"), lambda ok, err, fix: results.append((ok, err, fix))),
+    )
+
+    assert len(results) == 1
+    ok, err, fix = results[0]
+    assert ok is False
+    assert "direct access" in err
+    assert "flatpak override" in fix
+    assert fake.c.model.error is original_error
+    assert "storage" not in fake.c.model.fixes
+
+
+def test_set_storage_adopting_a_complete_prefix_transitions_to_done(fake):
+    from pathlib import Path
+
+    fake.run_until("idle", fake.c.start)
+    fake.flag("prefix", "aotr")
+
+    fake.run_until("done", lambda: fake.c.set_storage(Path("/run/media/alice/SSD/BFME")))
+
+    assert fake.c.model.is_installed("aotr")
+    assert fake.c.model.known.storage_path == "/run/media/alice/SSD/BFME"

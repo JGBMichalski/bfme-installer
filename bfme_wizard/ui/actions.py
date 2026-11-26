@@ -3,6 +3,7 @@ and start the controller's work with a toast for how it went."""
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -14,8 +15,9 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
 from ..engine.paths import Paths
 from ..engine.programs import program
+from ..engine.storage import same_folder, validate_storage
 from ..services.diagnostics import Diagnostics
-from .dialogs import confirm
+from .dialogs import confirm, show_storage_error
 
 if TYPE_CHECKING:
     from .window import WizardWindow
@@ -179,3 +181,115 @@ class WindowActions:
             # Put the row back to what is saved.
             if self.window.settings is not None:
                 self.window.settings.refresh(force=True)
+
+    def choose_storage(self) -> None:
+        """Let the player pick a folder for the game environment and downloads."""
+        if self.controller.blocked_reason() is not None:
+            self.not_now()
+            return
+
+        dialog = Gtk.FileDialog(title="Choose game environment folder")
+        current = Paths.of()
+
+        if current.has_custom_storage and current.storage_available:
+            dialog.set_initial_folder(Gio.File.new_for_path(str(current.storage)))
+
+        dialog.select_folder(self.window, None, self._on_storage_picked)
+
+    def _on_storage_picked(self, source: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
+        """Handle the folder chosen in the file dialog."""
+        try:
+            folder = source.select_folder_finish(result)
+        except GLib.Error:
+            return
+
+        raw = folder.get_path() if folder is not None else None
+
+        if not raw:
+            self.toast("Choose a local folder on your computer or an external drive.")
+            return
+
+        self.change_storage(Path(raw))
+
+    def reset_storage(self) -> None:
+        """Switch back to the app's default folder for the game environment."""
+        self.change_storage(None)
+
+    def change_storage(self, path: Path | None) -> None:
+        """Save a custom storage folder (or None for the default), validating first and confirming if switching away
+        from an existing or disconnected game environment."""
+        if self.controller.blocked_reason() is not None:
+            self.not_now()
+            return
+
+        known = self.controller.model.known
+        current = Paths.of()
+        target_path: Path | None
+
+        if path is None or same_folder(path, current.base):
+            if not known.storage_path:
+                return
+
+            target_path = None
+        else:
+            if known.storage_path and same_folder(path, Path(known.storage_path)):
+                return
+
+            problem = validate_storage(path, probe=False, disallow_inside=(current.base, current.prefix))
+
+            if problem is not None:
+                show_storage_error(
+                    self.window,
+                    problem.message,
+                    fix=problem.fix,
+                    on_copy=lambda cmd: self.copy(cmd, "Command copied"),
+                )
+                return
+
+            target_path = path
+
+        disconnected = bool(known.storage_path) and not known.storage_available
+
+        if self.controller.model.environment_ready or disconnected:
+            target_label = "the default folder" if target_path is None else str(target_path)
+
+            if disconnected:
+                consequence = (
+                    "Existing files will not be moved or deleted, and shortcuts for programs on the disconnected "
+                    "drive will be removed until you switch back."
+                )
+            else:
+                consequence = (
+                    "Your existing files and games will not be moved or deleted, and shortcuts for programs at the "
+                    "old location will be removed until you switch back."
+                )
+
+            confirm(
+                self.window,
+                "Change game environment location?",
+                f"BFME Installer will use {target_label} instead.\n\n{consequence}",
+                "Change location",
+                lambda: self._apply_storage(target_path),
+                destructive=False,
+            )
+            return
+
+        self._apply_storage(target_path)
+
+    def _apply_storage(self, path: Path | None) -> None:
+        """Start saving the chosen storage folder through the controller."""
+        if not self.controller.set_storage(path, partial(self._on_storage_applied, path)):
+            self.not_now()
+
+    def _on_storage_applied(self, path: Path | None, ok: bool, error: str | None, fix: str | None) -> None:
+        """Show a toast on success or explain why the chosen folder could not be used."""
+        if ok:
+            self.toast("Using the default location." if path is None else "Game environment location saved.")
+            return
+
+        show_storage_error(
+            self.window,
+            error or "Could not use that folder.",
+            fix=fix,
+            on_copy=lambda cmd: self.copy(cmd, "Command copied"),
+        )
