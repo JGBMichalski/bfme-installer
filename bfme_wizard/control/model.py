@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 
 from ..engine import events
 from ..engine import programs as engine_programs
@@ -52,6 +53,7 @@ class SetupModel:
         self.plan = Plan()
         self.job: str | None = None  # the job that is running, or failed
         self.removing: str | None = None  # the program being removed, while the state is "removing"
+        self.aotr_zip: Path | None = None  # local Age of the Ring zip chosen by the player, or None for ModDB
         self._reset_run()
 
     def resumes(self, programs: Iterable[str]) -> bool:
@@ -187,9 +189,12 @@ class SetupModel:
             return None
         if self._saw_done and exit_code == 0:
             self.current = None
+            if self.job == "aotr":
+                self.aotr_zip = None
             self.plan.finish_job(self.job)  # DONE means the job finished
             following = self.plan.first_unfinished_job()
             if following is None:
+                self.aotr_zip = None
                 self.state = "done"
                 self.plan.just_finished = True
             elif self.cancel_requested:

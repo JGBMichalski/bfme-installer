@@ -47,6 +47,30 @@ class StartPage:
             group.add(row)
             self._checks[program.key] = check
 
+        self.aotr_file_group = Adw.PreferencesGroup(visible=False)
+        self.aotr_file_row = Adw.ActionRow(
+            title="Age of the Ring file (optional)",
+            subtitle="Not required — downloads from ModDB automatically.",
+            subtitle_lines=2,
+        )
+        self.clear_aotr_file_button = Gtk.Button(
+            icon_name="edit-undo-symbolic",
+            valign=Gtk.Align.CENTER,
+            css_classes=["flat"],
+            tooltip_text="Download from ModDB instead",
+            visible=False,
+        )
+        self.clear_aotr_file_button.connect("clicked", lambda *_: self._clear_aotr_file())
+        self.choose_aotr_file_button = Gtk.Button(
+            label="Choose file...",
+            valign=Gtk.Align.CENTER,
+            css_classes=["flat"],
+        )
+        self.choose_aotr_file_button.connect("clicked", lambda *_: self._choose_aotr_file())
+        self.aotr_file_row.add_suffix(self.clear_aotr_file_button)
+        self.aotr_file_row.add_suffix(self.choose_aotr_file_button)
+        self.aotr_file_group.add(self.aotr_file_row)
+
         self.location_group = Adw.PreferencesGroup()
         self.location_row = Adw.ActionRow(title="Game environment location", subtitle="Default")
         self.reset_location_button = Gtk.Button(
@@ -70,6 +94,7 @@ class StartPage:
         self.button = pill("Install", self._install)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
         box.append(group)
+        box.append(self.aotr_file_group)
         box.append(self.location_group)
         box.append(self.button)
         clamp = Adw.Clamp(maximum_size=520)
@@ -94,6 +119,23 @@ class StartPage:
         title, description = PAUSED if m.paused else READY if m.environment_ready else FRESH
         self.view.set_title(title)
         self.view.set_description(description)
+        show_aotr_file = "aotr" in self.selected
+        self.aotr_file_group.set_visible(show_aotr_file)
+
+        if show_aotr_file:
+            if m.aotr_zip is not None:
+                self.aotr_file_row.set_subtitle(GLib.markup_escape_text(f"Using {m.aotr_zip.name}"))
+                self.clear_aotr_file_button.set_visible(True)
+                self.choose_aotr_file_button.set_label("Change...")
+            else:
+                self.aotr_file_row.set_subtitle("Not required — downloads from ModDB automatically.")
+                self.clear_aotr_file_button.set_visible(False)
+                self.choose_aotr_file_button.set_label("Choose file...")
+
+            can_pick = not self.controller.checking
+            self.choose_aotr_file_button.set_sensitive(can_pick)
+            self.clear_aotr_file_button.set_sensitive(can_pick)
+
         show_location = not m.environment_ready and not m.paused
         self.location_group.set_visible(show_location)
 
@@ -107,6 +149,16 @@ class StartPage:
         self.button.set_label("Resume" if m.resumes(self.selected) else "Install")
         # The script ignores clicks while busy.
         self.button.set_sensitive(bool(self.selected) and not self.controller.checking)
+
+    def _choose_aotr_file(self) -> None:
+        """Open the file picker to choose an existing Age of the Ring zip file."""
+        if self.actions is not None:
+            self.actions.pick_aotr_zip()
+
+    def _clear_aotr_file(self) -> None:
+        """Switch back to downloading Age of the Ring from ModDB."""
+        if self.actions is not None:
+            self.actions.clear_aotr_zip()
 
     def _choose_location(self) -> None:
         """Open the folder picker to choose a custom game environment location."""

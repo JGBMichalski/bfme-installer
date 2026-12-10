@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
+import re
 import threading
 import time
 import urllib.error
@@ -14,6 +16,7 @@ from .errors import JobCancelled, SetupError
 
 Progress = Callable[[int], None]
 Speed = Callable[[int], None]  # bytes per second
+CONTENT_RANGE = re.compile(r"^bytes (\d+)-(\d+)/(\d+|\*)$")
 
 
 class Download:
@@ -33,12 +36,14 @@ class Download:
         on_progress: Progress | None = None,
         cancel: threading.Event | None = None,
         on_speed: Speed | None = None,
+        expected_size: int | None = None,
     ) -> None:
         self.url = url
         self.dest = dest
         self.on_progress = on_progress
         self.cancel = cancel
         self.on_speed = on_speed
+        self.expected_size = expected_size
 
     def run(self) -> None:
         """Fetch url to dest. The data goes to dest.part first, so an interrupted download is never taken for the file.
@@ -63,20 +68,35 @@ class Download:
 
                 failure = error
 
-            except (urllib.error.URLError, OSError) as error:
+            except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
                 failure = error
 
             if attempt == self.RETRIES:
                 raise SetupError(f"Could not download {dest.name}: {failure}") from failure
 
-            time.sleep(self.RETRY_DELAY_SEC)
+            if self.cancel is not None:
+                if self.cancel.wait(self.RETRY_DELAY_SEC):
+                    raise JobCancelled()
+            else:
+                time.sleep(self.RETRY_DELAY_SEC)
 
     def _fetch(self, part: Path) -> None:
         """One try. Carries on from what an earlier try left in the part file."""
         on_progress = self.on_progress
         on_speed = self.on_speed
         cancel = self.cancel
+        expected = self.expected_size
         start = part.stat().st_size if part.exists() else 0
+
+        if expected is not None:
+            if start == expected:
+                if on_progress is not None:
+                    on_progress(100)
+                return
+            if start > expected:
+                part.unlink(missing_ok=True)
+                start = 0
+
         headers = {"User-Agent": self.USER_AGENT}
 
         if start:
@@ -85,17 +105,42 @@ class Download:
         with urllib.request.urlopen(
             urllib.request.Request(self.url, headers=headers), timeout=self.TIMEOUT_SEC
         ) as response:
-            # A server that ignores the range, sends the whole file again.
-            if start and response.status != 206:
-                start = 0
+            raw_length = response.headers.get("Content-Length")
+            length = int(raw_length) if raw_length and raw_length.isdigit() else None
 
-            length = response.headers.get("Content-Length")
-            total = start + int(length) if length else None
+            if start and response.status == 206:
+                content_range = response.headers.get("Content-Range")
+                if content_range is not None:
+                    match = CONTENT_RANGE.match(content_range.strip())
+                    if match is None or int(match.group(1)) != start:
+                        raise OSError(f"Unexpected Content-Range for {self.dest.name}: {content_range}")
+                    if expected is not None and match.group(3) != "*" and int(match.group(3)) != expected:
+                        raise OSError(f"File size changed while resuming {self.dest.name}.")
+                if length is not None and expected is not None and start + length != expected:
+                    raise OSError(f"Unexpected partial size for {self.dest.name} ({start + length} of {expected}).")
+                total = start + length if length is not None else expected
+            else:
+                # A server that ignores the range sends the whole file again; refuse to clobber a partial download
+                # with a wrong-sized response (such as an expired mirror link returning an HTML page).
+                if start and expected is not None and length != expected:
+                    raise OSError(
+                        f"Server did not resume {self.dest.name} (HTTP {response.status}, {length} bytes)."
+                    )
+                if not start and expected is not None and length is not None and length != expected:
+                    raise OSError(f"Unexpected size for {self.dest.name} ({length} of {expected} bytes).")
+                start = 0
+                total = length if length is not None else expected
+
             mode = "ab" if start else "wb"
 
             with open(part, mode) as out:
                 done = start
                 last = -1
+
+                if start and total and on_progress is not None:
+                    last = min(100, done * 100 // total)
+                    on_progress(last)
+
                 # The speed counts only what arrives now, not what an earlier try left in the part file.
                 sample_time = time.monotonic()
                 sample_done = done
@@ -127,6 +172,12 @@ class Download:
                         on_speed(int((done - sample_done) / elapsed))
                         sample_time = now
                         sample_done = done
+
+        # http.client.HTTPResponse.read(n) returns b"" on premature EOF without raising, so check the total.
+        if total is not None and done < total:
+            raise OSError(f"Download ended early ({done} of {total} bytes).")
+        if expected is not None and done != expected:
+            raise OSError(f"Download size mismatch ({done} of {expected} bytes).")
 
     @classmethod
     def verify_sha256(cls, path: Path, expected: str) -> None:

@@ -55,6 +55,7 @@ class Controller:
         if self.runner.busy:
             return
         self.model.begin_check()
+        self.model.aotr_zip = None
         self.model.status = None  # what the status job reports now replaces what was known before (a reset, say)
         self._on_change()
         self.runner.run(self.jobs.status, self._event, self._status_done)
@@ -80,6 +81,20 @@ class Controller:
         """Run the failed job again."""
         if self.runner.busy:
             return
+        self._run_job(self.model.job)
+
+    def set_aotr_zip(self, path: Path | None) -> None:
+        """Remember a local Age of the Ring zip chosen by the player, or None to download from ModDB."""
+        if self.runner.busy:
+            return
+        self.model.aotr_zip = path
+        self._on_change()
+
+    def retry_with_aotr_zip(self, path: Path | None) -> None:
+        """Run the failed job again using a local Age of the Ring zip, or None to download from ModDB."""
+        if self.runner.busy:
+            return
+        self.model.aotr_zip = path
         self._run_job(self.model.job)
 
     def back_home(self) -> None:
@@ -229,6 +244,8 @@ class Controller:
         self._on_change()
         if name == PrepareJob.KEY:
             job = self.jobs.prepare
+        elif name == "aotr" and self.model.aotr_zip is not None:
+            job = partial(self.jobs.install, name, aotr_zip=self.model.aotr_zip)
         else:
             job = partial(self.jobs.install, name)
         self.runner.run(job, self._event, self._job_done)

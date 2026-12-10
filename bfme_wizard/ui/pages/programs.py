@@ -37,9 +37,11 @@ class ProgramsPage:
         install: Callable[[str], None],
         remove: Callable[[str], None],
         open_app: Callable[[str], None],
+        install_file: Callable[[str], None] | None = None,
     ) -> None:
         self.controller = controller
         self._install, self._remove, self._open = install, remove, open_app
+        self._install_file = install_file
         self._items = (*PROGRAMS, *TOOLS)
         self.view = Adw.ToolbarView()
         self.view.add_top_bar(Adw.HeaderBar())
@@ -101,6 +103,11 @@ class ProgramsPage:
             button.connect("clicked", lambda *_: self._remove(info.key))
         else:
             row.set_subtitle(GLib.markup_escape_text(self._missing_text(info)))
+            if info.accepts_local_file and self._install_file is not None:
+                use_file = Gtk.Button(label="Use file...", valign=Gtk.Align.CENTER, css_classes=["flat"])
+                use_file.set_sensitive(not c.checking)
+                use_file.connect("clicked", lambda *_: self._install_file(info.key))
+                row.add_suffix(use_file)
             button = Gtk.Button(label="Install", valign=Gtk.Align.CENTER, css_classes=["suggested-action"])
             button.set_sensitive(not c.checking)  # the script ignores a click while it is busy
             button.connect("clicked", lambda *_: self._install(info.key))

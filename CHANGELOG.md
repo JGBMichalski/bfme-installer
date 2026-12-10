@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.0]
+
+### Added
+
+- You can install Age of the Ring from an existing `.zip` file you already downloaded (on the start page, with **Use file...** on the Programs page, or if a download fails). The app never deletes your file.
+
+### Fixed
+
+- Interrupted or truncated downloads now keep their partial file and resume where they left off instead of failing checksum verification and resetting to 0%.
+
 ## [3.1.0]
 
 ### Added

@@ -24,6 +24,7 @@ def make_page(installed, model_state="done", removing=None, apps=None):
         install=lambda p: asked.append(("install", p)),
         remove=lambda p: asked.append(("remove", p)),
         open_app=lambda p: asked.append(("open", p)),
+        install_file=lambda p: asked.append(("install_file", p)),
     )
     rows = [w for w in descendants(page.view) if isinstance(w, Adw.ActionRow)]
     return c, page, rows, asked
@@ -48,15 +49,28 @@ def test_a_row_for_every_program_in_the_order_of_the_home_screen(gtk):
 
 def test_an_installed_program_offers_remove_and_a_missing_one_offers_install(gtk):
     rows = program_rows(status("aio-launcher", "arena"))
-    assert [[b.get_label() for b in buttons(r, gtk)] for r in rows] == [["Remove"], ["Remove"], ["Install"]]
+    assert [[b.get_label() for b in buttons(r, gtk)] for r in rows] == [
+        ["Remove"],
+        ["Remove"],
+        ["Use file...", "Install"],
+    ]
 
 
 def test_install_looks_like_the_main_action_and_remove_like_the_dangerous_one(gtk):
     rows = program_rows(status("aio-launcher"))
     (remove,) = buttons(rows[0], gtk)
-    (install,) = buttons(rows[2], gtk)
+    use_file, install = buttons(rows[2], gtk)
     assert remove.has_css_class("destructive-action") and not remove.has_css_class("suggested-action")
     assert install.has_css_class("suggested-action") and not install.has_css_class("destructive-action")
+    assert use_file.has_css_class("flat")
+
+
+def test_use_file_button_asks_to_install_age_of_the_ring_from_a_file(gtk):
+    _c, _page, rows, asked = make_page(status("aio-launcher", "arena"))
+    use_file, install = buttons(rows[2], gtk)
+    use_file.emit("clicked")
+    install.emit("clicked")
+    assert asked == [("install_file", "aotr"), ("install", "aotr")]
 
 
 def test_the_buttons_ask_for_their_own_program(gtk):
@@ -103,7 +117,8 @@ def test_with_two_programs_open_it_names_both_in_the_order_of_the_page(gtk):
 def test_a_missing_program_can_still_be_installed_while_another_is_open(gtk):
     # Only removing is dangerous to what is open.
     rows = program_rows(status("aio-launcher", "arena"), apps={"aio-launcher": "running"})
-    (install,) = buttons(rows[2], gtk)
+    use_file, install = buttons(rows[2], gtk)
+    assert (use_file.get_label(), use_file.get_sensitive()) == ("Use file...", True)
     assert (install.get_label(), install.get_sensitive()) == ("Install", True)
 
 
@@ -112,8 +127,8 @@ def test_nothing_can_be_changed_while_the_script_is_busy(gtk):
     assert c.run_checks()
     page.refresh()
     found = [b for r in rows_of(page) for b in buttons(r, gtk)]
-    assert sorted(b.get_label() for b in found) == ["Install"] * 4 + ["Remove"]
-    assert [b.get_sensitive() for b in found] == [False] * 5
+    assert sorted(b.get_label() for b in found) == ["Install"] * 4 + ["Remove", "Use file..."]
+    assert [b.get_sensitive() for b in found] == [False] * 6
     wait_for(8000, lambda: not c.runner.busy)
     page.refresh()
     assert all(b.get_sensitive() for r in rows_of(page) for b in buttons(r, gtk))

@@ -62,6 +62,8 @@ class Program(ABC):
     installs_games = False
     # Tools are listed apart and do not count towards a complete setup.
     is_tool = False
+    # Can be installed from a local archive file the player already downloaded.
+    accepts_local_file = False
 
     @property
     def job(self) -> str:

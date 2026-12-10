@@ -86,6 +86,8 @@ class AgeOfTheRing(Program):
         "and try again."
     )
     DOWNLOAD_AGAIN = "Try again, and the app downloads it again."
+    LOCAL_AGAIN = "Choose another file, or download it from ModDB instead."
+    accepts_local_file = True
     # The installer's data files: AotR_Standalone_9.3.0_Installer-1a.bin, -1b.bin, -2a.bin, ...
     PART = re.compile(r"^(.*)-(\d+)([a-z])\.bin$")
 
@@ -107,7 +109,24 @@ class AgeOfTheRing(Program):
         return paths.downloads / remote.name
 
     def run_install(self, job: InstallJob) -> list[str]:
-        """Download the zip from ModDB, check and unpack it, then run its installer."""
+        """Download the zip from ModDB (or use one the player chose), check and unpack it, then run its installer."""
+        if job.aotr_zip is not None:
+            contents = self._unpack_local(job, job.aotr_zip)
+        else:
+            contents = self._download_and_unpack(job)
+
+        job.start("aotr-install")
+        self.run_installer(job, contents)
+        job.done("aotr-install")
+
+        job.start("aotr-settings")
+        self.clean_up(job.paths)
+        job.done("aotr-settings")
+
+        return ["Age of the Ring is installed."]
+
+    def _download_and_unpack(self, job: InstallJob) -> ZipContents:
+        """Download the zip from ModDB and unpack it, skipping what a previous attempt already unpacked."""
         job.start("aotr-download")
         remote = ModDB().find()
         # A retry after a failed install needs no download when the installer is still unpacked.
@@ -139,15 +158,26 @@ class AgeOfTheRing(Program):
             job.ensure_prefix()
             job.skip("aotr-unpack")
 
-        job.start("aotr-install")
-        self.run_installer(job, contents)
-        job.done("aotr-install")
+        return contents
 
-        job.start("aotr-settings")
-        self.clean_up(job.paths)
-        job.done("aotr-settings")
+    def _unpack_local(self, job: InstallJob, zip_path: Path) -> ZipContents:
+        """Use an Age of the Ring zip the player already has. Never deletes the player's file."""
+        job.emit(Log(f"Using {zip_path.name}."))
+        job.skip("aotr-download")
+        contents = self.from_unpacked(job.paths, zip_path.name)
 
-        return ["Age of the Ring is installed."]
+        if contents is None:
+            job.start("aotr-unpack")
+            checked = self.check_zip(zip_path, local=True)
+            self.check_local_space(job, checked)
+            job.ensure_prefix()
+            contents = self.unpack(job, zip_path, local=True, contents=checked)
+            job.done("aotr-unpack")
+        else:
+            job.ensure_prefix()
+            job.skip("aotr-unpack")
+
+        return contents
 
     # The download
 
@@ -160,15 +190,16 @@ class AgeOfTheRing(Program):
 
         raise SetupError(self.NEED_7ZIP)
 
-    def zip_entries(self, zip_path: Path) -> list[tuple[int, str]]:
+    def zip_entries(self, zip_path: Path, *, local: bool = False) -> list[tuple[int, str]]:
         """(size, name) per file in the zip. Fails on an incomplete zip, which has no
         directory."""
+        hint = self.LOCAL_AGAIN if local else self.DOWNLOAD_AGAIN
         done = subprocess.run(
             [self.sevenzip(), "l", "-slt", "-ba", "--", str(zip_path)], capture_output=True, text=True, check=False
         )
 
         if done.returncode != 0:
-            raise SetupError(f"This file is incomplete or damaged. {self.DOWNLOAD_AGAIN}")
+            raise SetupError(f"This file is incomplete or damaged. {hint}")
 
         entries = []
         name = None
@@ -190,12 +221,13 @@ class AgeOfTheRing(Program):
 
         return entries
 
-    def check_zip(self, zip_path: Path) -> ZipContents:
+    def check_zip(self, zip_path: Path, *, local: bool = False) -> ZipContents:
         """Make sure this is the whole Age of the Ring installer, before anything is unpacked."""
         if not zip_path.is_file():
             raise SetupError(f"The file '{zip_path}' was not found.")
 
-        entries = self.zip_entries(zip_path)
+        hint = self.LOCAL_AGAIN if local else self.DOWNLOAD_AGAIN
+        entries = self.zip_entries(zip_path, local=local)
         exe_name = ""
 
         for _, name in entries:
@@ -204,7 +236,7 @@ class AgeOfTheRing(Program):
                 break
 
         if not exe_name:
-            raise SetupError(f"The installer program is missing from this file. {self.DOWNLOAD_AGAIN}")
+            raise SetupError(f"The installer program is missing from this file. {hint}")
 
         stem = exe_name[: -len(".exe")]
         has_parts = False
@@ -218,7 +250,7 @@ class AgeOfTheRing(Program):
                 has_parts = True
 
         if not has_parts:
-            raise SetupError(f"The installer's data files are missing from this file. {self.DOWNLOAD_AGAIN}")
+            raise SetupError(f"The installer's data files are missing from this file. {hint}")
 
         return ZipContents(exe_name=exe_name, unpacked_bytes=unpacked)
 
@@ -237,7 +269,7 @@ class AgeOfTheRing(Program):
         def progress(percent: int) -> None:
             emit(Progress(percent))
 
-        Download(remote.url, zip_path, progress, cancel, report_speed(emit)).run()
+        Download(remote.url, zip_path, progress, cancel, report_speed(emit), expected_size=remote.size).run()
         emit(Log("Checking the download."))
         Download.verify_md5(zip_path, remote.md5)
 
@@ -283,6 +315,15 @@ class AgeOfTheRing(Program):
 
         self._need_free_space(paths, need - already)
 
+    def check_local_space(self, ctx: Context, contents: ZipContents) -> None:
+        """Before unpacking a local zip: the unpacked installer and the installed game must fit. The player's own zip
+        stays where it is and is never deleted."""
+        paths = ctx.paths
+        already = self._already_there(paths)
+        installed = contents.unpacked_bytes * self.INSTALL_RATIO_PERCENT // 100
+        need = contents.unpacked_bytes + installed
+        self._need_free_space(paths, need - already)
+
     def _need_free_space(self, paths: Paths, need: int) -> None:
         if paths.has_custom_storage and not paths.storage_available:
             raise SetupError(f"The folder '{paths.storage}' was not found. Connect the drive and try again.")
@@ -298,12 +339,13 @@ class AgeOfTheRing(Program):
 
     # Unpacking
 
-    def from_unpacked(self, paths: Paths, remote: RemoteFile) -> ZipContents | None:
+    def from_unpacked(self, paths: Paths, remote: RemoteFile | str) -> ZipContents | None:
         """The installer this download left unpacked, when its unpack finished: a retry does not need the zip again."""
         unpack_dir = self.unpack_dir(paths)
         complete = unpack_dir / ".complete"
+        expected_name = remote if isinstance(remote, str) else remote.name
 
-        if not complete.is_file() or complete.read_text().strip() != remote.name:
+        if not complete.is_file() or complete.read_text().strip() != expected_name:
             return None
 
         for path in unpack_dir.glob("AotR_Standalone_*_Installer.exe"):
@@ -311,14 +353,22 @@ class AgeOfTheRing(Program):
 
         return None
 
-    def unpack(self, ctx: Context, zip_path: Path) -> ZipContents:
+    def unpack(
+        self,
+        ctx: Context,
+        zip_path: Path,
+        *,
+        local: bool = False,
+        contents: ZipContents | None = None,
+    ) -> ZipContents:
         """Check the zip, then unpack it into the downloads folder. 7-Zip checks every file's CRC, so a damaged download
         fails here, not in the installer."""
         paths = ctx.paths
         emit = ctx.emit
         cancel = ctx.cancel
         unpack_dir = self.unpack_dir(paths)
-        contents = self.check_zip(zip_path)
+        if contents is None:
+            contents = self.check_zip(zip_path, local=local)
 
         def measure() -> int | None:
             """The unpack's progress: how much of the expected size is there."""
@@ -338,7 +388,8 @@ class AgeOfTheRing(Program):
             code = self._watch(process, measure, emit, cancel)
 
         if code != 0:
-            raise SetupError(f"The file could not be unpacked. It may be damaged. {self.DOWNLOAD_AGAIN} See {log}")
+            hint = self.LOCAL_AGAIN if local else self.DOWNLOAD_AGAIN
+            raise SetupError(f"The file could not be unpacked. It may be damaged. {hint} See {log}")
 
         # from_unpacked finds it by this, so a retry after a failed install does not unpack again.
         (unpack_dir / ".complete").write_text(zip_path.name + "\n")
@@ -385,8 +436,12 @@ class AgeOfTheRing(Program):
         emit(Progress(100))
 
     def clean_up(self, paths: Paths) -> None:
-        """Delete the unpacked installer."""
+        """Delete the unpacked installer and any incomplete Age of the Ring partial download."""
         shutil.rmtree(self.unpack_dir(paths), ignore_errors=True)
+
+        if paths.downloads.is_dir():
+            for part in paths.downloads.glob("AotR_Standalone_*.zip.part"):
+                part.unlink(missing_ok=True)
 
     def install_percent(self, unpack_dir: Path, proc: Path = Path("/proc")) -> int | None:
         """How far the installer has read its data files, in percent. It reads them in order, so its position in them is

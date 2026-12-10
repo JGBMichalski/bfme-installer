@@ -65,7 +65,7 @@ The buttons in the top right corner of the home screen open:
 
 ### Age of the Ring
 
-[Age of the Ring](https://www.moddb.com/mods/the-horse-lords-a-total-modification-for-bfme) has its own launcher and its own copies of BFME 2 and Rise of the Witch-king, so it leaves your other games alone and doesn't need the AIO Launcher. Tick it on the first page, or press **Install** next to it on the Programs page. The app downloads it from ModDB (about 19 GB) and installs it, which can take an hour or more. If the download fails, press **Retry** later.
+[Age of the Ring](https://www.moddb.com/mods/the-horse-lords-a-total-modification-for-bfme) has its own launcher and its own copies of BFME 2 and Rise of the Witch-king, so it leaves your other games alone and doesn't need the AIO Launcher. Tick it on the first page, or press **Install** next to it on the Programs page. The app downloads it from ModDB (about 19 GB) and installs it, which can take an hour or more. If you already downloaded the `.zip` file yourself, you can choose it on the start page, with **Use file...** on the Programs page, or if a download fails; the app never deletes your file. If a download stops partway through, pressing **Retry** picks up where it left off.
 
 ## Settings
 

@@ -3,6 +3,7 @@ and start the controller's work with a toast for how it went."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -100,8 +101,75 @@ class WindowActions:
 
     def install_program(self, key: str) -> None:
         """Install from the Programs page. The setup shows on the main page, so leave this one first."""
+        if program(key).accepts_local_file:
+            self.controller.set_aotr_zip(None)
         self.window.nav.pop_to_page(self.window.root_page)
         self.controller.install([program(key).job])
+
+    def install_program_from_file(self, key: str) -> None:
+        """Install from the Programs page using a local zip file the player already has."""
+
+        def start(path: Path) -> None:
+            self.window.nav.pop_to_page(self.window.root_page)
+            self.controller.set_aotr_zip(path)
+            self.controller.install([program(key).job])
+
+        self.choose_aotr_zip(start)
+
+    def pick_aotr_zip(self) -> None:
+        """Let the player pick an existing Age of the Ring zip file on the start page."""
+        self.choose_aotr_zip(self.controller.set_aotr_zip)
+
+    def clear_aotr_zip(self) -> None:
+        """Switch back to downloading Age of the Ring from ModDB."""
+        self.controller.set_aotr_zip(None)
+
+    def retry_aotr_with_file(self) -> None:
+        """Retry a failed Age of the Ring step using a local zip file the player already has."""
+        self.choose_aotr_zip(self.controller.retry_with_aotr_zip)
+
+    def choose_aotr_zip(self, on_picked: Callable[[Path], None]) -> None:
+        """Open a file chooser for an existing Age of the Ring zip file."""
+        if self.controller.checking:
+            self.not_now()
+            return
+
+        zip_filter = Gtk.FileFilter()
+        zip_filter.set_name("Zip archives")
+        zip_filter.add_suffix("zip")
+        all_filter = Gtk.FileFilter()
+        all_filter.set_name("All files")
+        all_filter.add_pattern("*")
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(zip_filter)
+        filters.append(all_filter)
+
+        dialog = Gtk.FileDialog(
+            title="Choose Age of the Ring zip file",
+            filters=filters,
+            default_filter=zip_filter,
+        )
+        dialog.open(self.window, None, self._on_aotr_zip_picked, on_picked)
+
+    def _on_aotr_zip_picked(
+        self,
+        source: Gtk.FileDialog,
+        result: Gio.AsyncResult,
+        on_picked: Callable[[Path], None],
+    ) -> None:
+        """Handle the zip file chosen in the file dialog."""
+        try:
+            chosen = source.open_finish(result)
+        except GLib.Error:
+            return
+
+        raw = chosen.get_path() if chosen is not None else None
+
+        if not raw:
+            self.toast("Choose a local zip file on your computer.")
+            return
+
+        on_picked(Path(raw))
 
     def confirm_remove(self, key: str) -> None:
         info = program(key)

@@ -74,7 +74,7 @@ cd "$WORK/src/flatpak"
 
 for f in "$OLD"*; do mv "$f" "${f/$OLD/$NEW}"; done
 sed -i -e "s/$OLD/$NEW/g" -e 's/^Name=BFME \(.*\)/Name=BFME \1 (Dev)/' \
-  -e 's/@BFME_VERSION@/3.1.0/' -e "s/@BFME_DATE@/$(date +%F)/" "$NEW"*.yml ./*.desktop ./*.xml
+  -e 's/@BFME_VERSION@/3.2.0/' -e "s/@BFME_DATE@/$(date +%F)/" "$NEW"*.yml ./*.desktop ./*.xml
 
 flatpak-builder --user --install --force-clean --install-deps-from=flathub \
   --state-dir="$WORK/state" "$WORK/build" "$NEW.yml"

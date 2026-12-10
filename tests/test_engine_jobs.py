@@ -127,9 +127,9 @@ class World:
         for folder in ("windows", "users/steamuser"):
             (self.paths.drive_c / folder).mkdir(parents=True, exist_ok=True)
 
-    def engine(self, job, *args, cancel=None):
+    def engine(self, job, *args, cancel=None, **kwargs):
         events = []
-        code = job(*args, events.append, cancel)
+        code = job(*args, events.append, cancel, **kwargs)
         return code, events
 
 
@@ -455,6 +455,72 @@ def test_a_retry_after_a_failed_install_does_not_download_again(world, moddb, mo
     assert Step("aotr-unpack", "skip") in events
     mirror_requests = [path for path, _range in moddb.server.requests[downloads_before:] if "/mirror/" in path]
     assert mirror_requests == []
+
+
+@needs_7zip
+def test_age_of_the_ring_from_local_zip_skips_moddb_and_keeps_the_players_file(world, monkeypatch):
+    from bfme_wizard.engine.programs.aotr import ModDB
+
+    monkeypatch.setattr(ModDB, "PAGE_URL", "http://127.0.0.1:1/unreachable")
+    local_zip = world.tmp / "my-aotr-download.zip"
+    aotr_zip(world).replace(local_zip)
+    world.make_prefix()
+
+    code, events = world.engine(jobs.install, "aotr", aotr_zip=local_zip)
+
+    assert code == jobs.OK
+    assert lines(events) == [
+        "@bfme STEP aotr-download skip",
+        "@bfme STEP aotr-unpack start",
+        "@bfme STEP aotr-unpack done",
+        "@bfme STEP aotr-install start",
+        "@bfme STEP aotr-install done",
+        "@bfme STEP aotr-settings start",
+        "@bfme STEP aotr-settings done",
+        *status_lines(aotr="installed", complete="yes"),
+        "@bfme DONE",
+    ]
+    assert local_zip.is_file()  # never deletes the player's own zip
+    assert Log(f"Using {local_zip.name}.") in events
+
+
+@needs_7zip
+def test_a_bad_local_zip_fails_in_unpack_without_deleting_the_players_file(world):
+    bad_zip = world.tmp / "broken.zip"
+    bad_zip.write_bytes(b"PK\x03\x04 not really a zip")
+    world.make_prefix()
+
+    code, events = world.engine(jobs.install, "aotr", aotr_zip=bad_zip)
+
+    assert code == jobs.FAILED
+    assert events[-1].step == "aotr-unpack"
+    assert "Choose another file" in events[-1].message
+    assert bad_zip.is_file()  # never deletes the player's own zip
+
+
+@needs_7zip
+def test_a_retry_after_a_failed_install_from_local_zip_skips_unpacking_again(world, monkeypatch):
+    local_zip = aotr_zip(world)
+    world.make_prefix()
+    monkeypatch.setenv("NO_INSTALL", "1")
+    executable(
+        world.tmp / "bin" / "umu-run",
+        FAKE_UMU.replace(
+            "  *AotR_Standalone*Installer.exe)\n",
+            '  *AotR_Standalone*Installer.exe)\n      [ -n "$NO_INSTALL" ] && exit 3\n',
+        ),
+    )
+
+    code, _events = world.engine(jobs.install, "aotr", aotr_zip=local_zip)
+    assert code == jobs.FAILED
+
+    monkeypatch.delenv("NO_INSTALL")
+    code, events = world.engine(jobs.install, "aotr", aotr_zip=local_zip)
+
+    assert code == jobs.OK
+    assert Step("aotr-download", "skip") in events
+    assert Step("aotr-unpack", "skip") in events
+    assert local_zip.is_file()
 
 
 # Changing what is there

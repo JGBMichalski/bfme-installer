@@ -131,6 +131,7 @@ class WizardWindow(Adw.ApplicationWindow):
             install=self.actions.install_program,
             remove=self.actions.confirm_remove,
             open_app=self.controller.open_app,
+            install_file=self.actions.install_program_from_file,
         )
         self._programs_page = Adw.NavigationPage.new(self.programs.view, "Programs")
         self.nav.push(self._programs_page)

@@ -134,3 +134,48 @@ def test_install_location_shows_before_environment_is_ready_and_hides_after(gtk)
     c.model.status = status(prefix_ready=True, storage_path="/run/media/alice/SSD/BFME")
     page.refresh()
     assert page.location_group.get_visible() is False
+
+
+def test_aotr_file_row_shows_only_when_age_of_the_ring_is_ticked(gtk):
+    from pathlib import Path
+
+    from bfme_wizard.ui.pages.start import StartPage
+
+    asked = []
+
+    class Actions:
+        def pick_aotr_zip(self):
+            asked.append("pick")
+
+        def clear_aotr_zip(self):
+            asked.append("clear")
+
+    c = idle_controller()
+    page = StartPage(c, Actions())
+    c.model.status = status()
+    page.enter()
+
+    assert page.aotr_file_group.get_visible() is False
+
+    page._checks["aotr"].set_active(True)
+    assert page.aotr_file_group.get_visible() is True
+    assert "optional" in page.aotr_file_row.get_title().lower()
+    assert "Not required" in page.aotr_file_row.get_subtitle()
+    assert "ModDB" in page.aotr_file_row.get_subtitle()
+    assert page.choose_aotr_file_button.get_label() == "Choose file..."
+    assert page.clear_aotr_file_button.get_visible() is False
+
+    page.choose_aotr_file_button.emit("clicked")
+    assert asked == ["pick"]
+
+    c.model.aotr_zip = Path("/home/alice/Downloads/AotR_Standalone_10.0.0_Installer.zip")
+    page.refresh()
+    assert page.aotr_file_row.get_subtitle() == "Using AotR_Standalone_10.0.0_Installer.zip"
+    assert page.choose_aotr_file_button.get_label() == "Change..."
+    assert page.clear_aotr_file_button.get_visible() is True
+
+    page.clear_aotr_file_button.emit("clicked")
+    assert asked == ["pick", "clear"]
+
+    page._checks["aotr"].set_active(False)
+    assert page.aotr_file_group.get_visible() is False

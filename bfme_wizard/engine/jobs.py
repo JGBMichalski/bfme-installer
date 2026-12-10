@@ -263,9 +263,10 @@ class InstallJob(Job):
     # A program that shows its shortcuts as a step of its own lists this among its steps.
     SHORTCUTS_STEP = "shortcuts"
 
-    def __init__(self, key: str, *args, **kwargs) -> None:
+    def __init__(self, key: str, *args, aotr_zip: Path | None = None, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.key = key
+        self.aotr_zip = aotr_zip
 
     def body(self) -> None:
         chosen = program(self.key)
@@ -440,8 +441,10 @@ class Engine:
     def prepare(self, emit: Emit, cancel: threading.Event | None = None) -> int:
         return PrepareJob(emit, cancel, self.environ).run()
 
-    def install(self, key: str, emit: Emit, cancel: threading.Event | None = None) -> int:
-        return InstallJob(key, emit, cancel, self.environ).run()
+    def install(
+        self, key: str, emit: Emit, cancel: threading.Event | None = None, *, aotr_zip: Path | None = None
+    ) -> int:
+        return InstallJob(key, emit, cancel, self.environ, aotr_zip=aotr_zip).run()
 
     def remove(self, key: str, emit: Emit, cancel: threading.Event | None = None) -> int:
         return RemoveJob(key, emit, cancel, self.environ).run()

@@ -1,6 +1,8 @@
 """engine.download: what the setup script's download and verify_sha256 did."""
 
 import hashlib
+import http.client
+import socket
 import threading
 
 import pytest
@@ -183,3 +185,154 @@ def test_no_speed_is_measured_without_a_listener(file_server, tmp_path):
     Download(file_server.url("/f.bin"), tmp_path / "f.bin").run()
 
     assert (tmp_path / "f.bin").read_bytes() == DATA
+
+
+def _run_raw_http_server(responses):
+    """A one-shot TCP server that sends raw HTTP responses in order, so tests can simulate premature EOF."""
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.listen(5)
+    seen_requests = []
+
+    def serve():
+        try:
+            for payload in responses:
+                conn, _ = sock.accept()
+                req = conn.recv(4096).decode(errors="replace")
+                seen_requests.append(req)
+                conn.sendall(payload)
+                conn.close()
+        finally:
+            sock.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    return f"http://127.0.0.1:{port}/f.bin", seen_requests, thread
+
+
+def test_a_truncated_download_keeps_the_part_file_and_resumes_on_retry(tmp_path):
+    cut = len(DATA) * 7 // 10
+    url, requests, thread = _run_raw_http_server(
+        [
+            f"HTTP/1.1 200 OK\r\nContent-Length: {len(DATA)}\r\n\r\n".encode() + DATA[:cut],
+            (
+                f"HTTP/1.1 206 Partial Content\r\nContent-Length: {len(DATA) - cut}\r\n"
+                f"Content-Range: bytes {cut}-{len(DATA) - 1}/{len(DATA)}\r\n\r\n"
+            ).encode()
+            + DATA[cut:],
+        ]
+    )
+    seen = []
+    dest = tmp_path / "f.bin"
+
+    Download(url, dest, on_progress=seen.append, expected_size=len(DATA)).run()
+    thread.join(timeout=5)
+
+    assert dest.read_bytes() == DATA
+    assert len(requests) == 2
+    assert f"Range: bytes={cut}-" in requests[1]
+    assert seen[-1] == 100
+
+
+def test_a_truncated_download_that_runs_out_of_retries_preserves_the_part_file(tmp_path):
+    cut = 200_000
+    url, _requests, thread = _run_raw_http_server(
+        [
+            f"HTTP/1.1 200 OK\r\nContent-Length: {len(DATA)}\r\n\r\n".encode() + DATA[:cut],
+            *(
+                [f"HTTP/1.1 206 Partial Content\r\nContent-Length: {len(DATA) - cut}\r\n\r\n".encode()]
+                * Download.RETRIES
+            ),
+        ]
+    )
+    dest = tmp_path / "f.bin"
+
+    with pytest.raises(SetupError, match="Download ended early"):
+        Download(url, dest, expected_size=len(DATA)).run()
+    thread.join(timeout=5)
+
+    assert not dest.exists()
+    assert (tmp_path / "f.bin.part").read_bytes() == DATA[:cut]
+
+
+def test_a_wrong_sized_200_response_does_not_overwrite_a_partial_download(tmp_path):
+    part = tmp_path / "f.bin.part"
+    part.write_bytes(DATA[:700_000])
+    error_page = b"<html>Mirror link expired</html>"
+    url, _requests, thread = _run_raw_http_server(
+        [f"HTTP/1.1 200 OK\r\nContent-Length: {len(error_page)}\r\n\r\n".encode() + error_page]
+        * (Download.RETRIES + 1)
+    )
+
+    with pytest.raises(SetupError, match="did not resume"):
+        Download(url, tmp_path / "f.bin", expected_size=len(DATA)).run()
+    thread.join(timeout=5)
+
+    assert not (tmp_path / "f.bin").exists()
+    assert part.read_bytes() == DATA[:700_000]
+
+
+def test_an_already_complete_part_file_finishes_without_requesting_range_416(file_server, tmp_path):
+    file_server.files["/f.bin"] = DATA
+    (tmp_path / "f.bin.part").write_bytes(DATA)
+    seen = []
+
+    Download(file_server.url("/f.bin"), tmp_path / "f.bin", on_progress=seen.append, expected_size=len(DATA)).run()
+
+    assert (tmp_path / "f.bin").read_bytes() == DATA
+    assert file_server.requests == []
+    assert seen == [100]
+
+
+def test_a_wrong_content_range_does_not_corrupt_the_part_file(tmp_path):
+    part = tmp_path / "f.bin.part"
+    part.write_bytes(DATA[:1000])
+    url, _requests, thread = _run_raw_http_server(
+        [
+            (
+                f"HTTP/1.1 206 Partial Content\r\nContent-Length: {len(DATA)}\r\n"
+                f"Content-Range: bytes 0-{len(DATA) - 1}/{len(DATA)}\r\n\r\n"
+            ).encode()
+            + DATA
+        ]
+        * (Download.RETRIES + 1)
+    )
+
+    with pytest.raises(SetupError, match="Unexpected Content-Range"):
+        Download(url, tmp_path / "f.bin", expected_size=len(DATA)).run()
+    thread.join(timeout=5)
+
+    assert part.read_bytes() == DATA[:1000]
+
+
+def test_http_exception_is_retried(file_server, tmp_path, monkeypatch):
+    file_server.files["/f.bin"] = DATA
+    real_urlopen = download_module.urllib.request.urlopen
+    calls = 0
+
+    def flaky_urlopen(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise http.client.IncompleteRead(b"partial", 100)
+        return real_urlopen(*args, **kwargs)
+
+    monkeypatch.setattr(download_module.urllib.request, "urlopen", flaky_urlopen)
+
+    Download(file_server.url("/f.bin"), tmp_path / "f.bin").run()
+
+    assert calls == 2
+    assert (tmp_path / "f.bin").read_bytes() == DATA
+
+
+def test_resuming_reports_progress_from_what_is_already_downloaded(file_server, tmp_path):
+    file_server.files["/f.bin"] = DATA
+    half = len(DATA) // 2
+    (tmp_path / "f.bin.part").write_bytes(DATA[:half])
+    seen = []
+
+    Download(file_server.url("/f.bin"), tmp_path / "f.bin", on_progress=seen.append, expected_size=len(DATA)).run()
+
+    assert seen[0] == 50
+    assert seen[-1] == 100

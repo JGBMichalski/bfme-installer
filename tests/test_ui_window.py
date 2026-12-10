@@ -696,3 +696,93 @@ def test_blocked_storage_check_in_flatpak_asks_to_restart_and_offers_change_loca
         "Change location",
         "Use default",
     }
+
+
+# Local Age of the Ring zip file
+
+
+def test_failed_aotr_download_offers_using_an_existing_file_and_clears_corner_buttons(make_window, gtk):
+    from bfme_wizard.engine.events import Error
+
+    win = make_window(installed=status(), state="failed")
+    win.model.error = Error("aotr-download", "ModDB did not offer a download link. Try again later.")
+    win.render()
+
+    assert {b.get_label() for b in buttons(win.problem.view, gtk)} == {
+        "Retry",
+        "Use existing file...",
+        "Back to start",
+        "Copy log",
+    }
+    rect = layout(win, 640, 560)
+    bx, by, bw, bh = rect(corner_buttons(win, gtk)["Settings"])
+    for what, (x, y, w, h) in things_on_the_page(win, rect, gtk):
+        assert not (x < bx + bw and bx < x + w and y < by + bh and by < y + h), f"{what} overlaps Settings button"
+
+
+def test_failed_local_aotr_unpack_offers_choosing_another_file_or_downloading(make_window, gtk):
+    from pathlib import Path
+
+    from bfme_wizard.engine.events import Error
+
+    win = make_window(installed=status("aio-launcher", prefix_ready=True), state="failed")
+    win.model.aotr_zip = Path("/home/alice/Downloads/bad.zip")
+    win.model.error = Error("aotr-unpack", "This file is incomplete or damaged.")
+    win.render()
+
+    found = {b.get_label(): b for b in buttons(win.problem.view, gtk)}
+    assert set(found) == {"Retry", "Choose another file...", "Download instead", "Back to home", "Copy log"}
+
+    retried = []
+    win.controller.retry_with_aotr_zip = retried.append
+    found["Download instead"].emit("clicked")
+    assert retried == [None]
+
+    rect = layout(win, 640, 560)
+    bx, by, bw, bh = rect(corner_buttons(win, gtk)["Settings"])
+    for what, (x, y, w, h) in things_on_the_page(win, rect, gtk):
+        assert not (x < bx + bw and bx < x + w and y < by + bh and by < y + h), f"{what} overlaps Settings button"
+
+
+def test_start_page_with_aotr_file_row_visible_clears_corner_buttons(make_window, gtk):
+    win = make_window(installed=status(), state="idle")
+    win.start._checks["aotr"].set_active(True)
+    win.render()
+
+    assert win.start.aotr_file_group.get_visible()
+    rect = layout(win, 640, 560)
+    bx, by, bw, bh = rect(corner_buttons(win, gtk)["Settings"])
+    for what, (x, y, w, h) in things_on_the_page(win, rect, gtk):
+        assert not (x < bx + bw and bx < x + w and y < by + bh and by < y + h), f"{what} overlaps Settings button"
+
+
+def test_installing_aotr_from_programs_clears_any_previous_local_zip(make_window):
+    from pathlib import Path
+
+    win = make_window(installed=status("aio-launcher", "arena"))
+    win.model.aotr_zip = Path("/tmp/old.zip")
+    asked = []
+    win.controller.install = asked.append
+    win.show_programs()
+
+    win.actions.install_program("aotr")
+
+    assert win.model.aotr_zip is None
+    assert asked == [["aotr"]]
+
+
+def test_installing_aotr_from_file_on_programs_page_sets_zip_and_starts_install(make_window, monkeypatch):
+    from pathlib import Path
+
+    win = make_window(installed=status("aio-launcher", "arena"))
+    picked = Path("/home/alice/Downloads/AotR_Standalone_10.0.0_Installer.zip")
+    monkeypatch.setattr(win.actions, "choose_aotr_zip", lambda on_picked: on_picked(picked))
+    asked = []
+    win.controller.install = asked.append
+    win.show_programs()
+
+    win.actions.install_program_from_file("aotr")
+
+    assert win.nav.get_visible_page() is win.root_page
+    assert win.model.aotr_zip == picked
+    assert asked == [["aotr"]]

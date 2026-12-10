@@ -161,9 +161,9 @@ class FakeJobs:
         emit(Done())
         return 0
 
-    def install(self, key, emit, cancel=None):
+    def install(self, key, emit, cancel=None, *, aotr_zip=None):
         if key == "aotr":
-            return self._aotr_install(emit)
+            return self._aotr_install(emit, aotr_zip=aotr_zip)
 
         if key != "aio-launcher":
             return self._tool_install(key, emit)
@@ -188,15 +188,20 @@ class FakeJobs:
         emit(Done())
         return 0
 
-    def _aotr_install(self, emit):
-        self.calls.append("install aotr")
-        emit(Step("aotr-download", "start"))
+    def _aotr_install(self, emit, aotr_zip=None):
+        self.calls.append(f"install aotr {aotr_zip}" if aotr_zip is not None else "install aotr")
 
-        if self.has("moddb-down"):
-            return self.fail(emit, "aotr-download", "ModDB did not offer a download link. Try again later.")
+        if aotr_zip is not None:
+            emit(Log(f"Using {Path(aotr_zip).name}."))
+            emit(Step("aotr-download", "skip"))
+        else:
+            emit(Step("aotr-download", "start"))
 
-        emit(Progress(30))
-        emit(Step("aotr-download", "done"))
+            if self.has("moddb-down"):
+                return self.fail(emit, "aotr-download", "ModDB did not offer a download link. Try again later.")
+
+            emit(Progress(30))
+            emit(Step("aotr-download", "done"))
 
         emit(Step("aotr-unpack", "start"))
 

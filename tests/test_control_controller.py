@@ -534,6 +534,50 @@ def test_the_app_downloads_it_and_installs_it_without_the_player(fake):
     assert fake.c.model.is_installed("aotr")
 
 
+def test_a_chosen_local_aotr_zip_is_passed_to_the_job_and_cleared_when_done(fake, tmp_path):
+    zip_path = tmp_path / "AotR_Standalone_10.0.0_Installer.zip"
+    fake.flag("checks-pass", "moddb-down")
+    fake.run_until("idle", fake.c.start)
+    fake.c.set_aotr_zip(zip_path)
+    assert fake.c.model.aotr_zip == zip_path
+
+    fake.run_until("done", lambda: fake.c.install(["aio-launcher", "aotr"]))
+
+    assert fake.calls() == ["status", "prepare", "install aio-launcher", f"install aotr {zip_path}"]
+    assert fake.c.model.is_installed("aotr")
+    assert fake.c.model.aotr_zip is None
+
+
+def test_a_failed_moddb_download_can_be_retried_with_a_local_zip(fake, tmp_path):
+    zip_path = tmp_path / "AotR_Standalone_10.0.0_Installer.zip"
+    fake.flag("prefix", "aio-launcher", "moddb-down")
+    fake.run_until("done", fake.c.start)
+    fake.run_until("failed", lambda: fake.c.install(["aotr"]))
+    assert fake.c.model.failed_step == "aotr-download"
+
+    fake.run_until("done", lambda: fake.c.retry_with_aotr_zip(zip_path))
+
+    assert fake.calls()[-2:] == ["install aotr", f"install aotr {zip_path}"]
+    assert fake.c.model.is_installed("aotr")
+    assert fake.c.model.aotr_zip is None
+
+
+def test_a_failed_local_zip_can_be_retried_by_downloading_from_moddb(fake, tmp_path):
+    zip_path = tmp_path / "bad.zip"
+    fake.flag("prefix", "aio-launcher", "aotr-bad")
+    fake.run_until("done", fake.c.start)
+    fake.c.set_aotr_zip(zip_path)
+    fake.run_until("failed", lambda: fake.c.install(["aotr"]))
+    assert fake.c.model.failed_step == "aotr-unpack"
+    assert fake.c.model.aotr_zip == zip_path
+
+    fake.run_until("done", lambda: fake.c.retry_with_aotr_zip(None))
+
+    assert fake.calls()[-2:] == [f"install aotr {zip_path}", "install aotr"]
+    assert fake.c.model.is_installed("aotr")
+    assert fake.c.model.aotr_zip is None
+
+
 # The other graphics settings
 
 

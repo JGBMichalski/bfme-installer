@@ -7,6 +7,7 @@ a bot check, no connection), the install fails with the reason, and the player c
 
 from __future__ import annotations
 
+import http.client
 import re
 import urllib.error
 import urllib.request
@@ -43,7 +44,7 @@ class ModDB:
         try:
             with urllib.request.urlopen(request, timeout=self.TIMEOUT_SEC) as response:
                 return response.read().decode(errors="replace")
-        except (urllib.error.URLError, OSError) as error:
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
             raise SetupError(f"ModDB could not be reached ({error}).") from error
 
     def _field(self, page: str, label: str) -> str:

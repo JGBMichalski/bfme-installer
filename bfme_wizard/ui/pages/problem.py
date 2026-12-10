@@ -128,10 +128,24 @@ class ProblemPage:
         if m.error:
             message = m.error.message
 
+        aotr_file_step = m.failed_step in ("aotr-download", "aotr-unpack")
+        using_local_file = aotr_file_step and m.aotr_zip is not None
+
         self.view.set_icon_name(first_icon("dialog-error-symbolic", "dialog-warning-symbolic"))
         self.view.set_title("Something went wrong")
-        self.view.set_description(f"{step}: {message}\n\nNothing was lost. You can try this step again.")
-        self.box.append(pill("Retry", self.controller.retry))
+        self.view.set_description(
+            f"{GLib.markup_escape_text(step)}: {GLib.markup_escape_text(message)}\n\n"
+            "Nothing was lost. You can try this step again."
+        )
+
+        if aotr_file_step:
+            primary = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+            primary.append(pill("Retry", self.controller.retry))
+            choose_label = "Choose another file..." if using_local_file else "Use existing file..."
+            primary.append(pill(choose_label, self.actions.retry_aotr_with_file, suggested=False))
+            self.box.append(primary)
+        else:
+            self.box.append(pill("Retry", self.controller.retry))
 
         # One row: four stacked buttons do not fit.
         leave = "Back to start"
@@ -140,6 +154,10 @@ class ProblemPage:
             leave = "Back to home"
 
         others = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+
+        if using_local_file:
+            others.append(pill("Download instead", lambda: self.controller.retry_with_aotr_zip(None), suggested=False))
+
         others.append(pill(leave, self.controller.back_home, suggested=False))
         others.append(pill("Copy log", lambda: self.actions.copy(m.log_text(), "Log copied"), suggested=False))
         self.box.append(others)

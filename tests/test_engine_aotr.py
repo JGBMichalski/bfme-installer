@@ -488,5 +488,41 @@ def test_an_unpacked_installer_of_the_same_zip_is_used_again(paths):
     found = AOTR.from_unpacked(paths, remote)
 
     assert (found.exe_name, found.unpacked_bytes) == (EXE, len("installer") + 10 + len(ZIP) + 1)
+    assert AOTR.from_unpacked(paths, ZIP) == found
     newer = RemoteFile("AotR_Standalone_10.1.0_Installer.zip", remote.size, remote.md5, remote.url)
     assert AOTR.from_unpacked(paths, newer) is None
+
+
+@needs_7zip
+def test_a_bad_local_zip_suggests_choosing_another_file_or_downloading(tmp_path):
+    bad = make_zip(tmp_path, {"readme.txt": b"x"})
+
+    with pytest.raises(SetupError, match="Choose another file, or download it from ModDB instead."):
+        AOTR.check_zip(bad, local=True)
+
+
+def test_local_space_check_only_needs_room_for_unpacked_installer_and_game(paths, monkeypatch):
+    contents = ZipContents(EXE, 1_000_000_000)
+    monkeypatch.setattr(aotr_module.shutil, "disk_usage", lambda path: Usage(0, 0, 2_600_000_000))
+
+    AOTR.check_local_space(context(paths), contents)  # 1 GB unpacked + 1.5 GB installed
+
+    monkeypatch.setattr(aotr_module.shutil, "disk_usage", lambda path: Usage(0, 0, 2_000_000_000))
+
+    with pytest.raises(SetupError, match="Not enough free space"):
+        AOTR.check_local_space(context(paths), contents)
+
+
+def test_clean_up_removes_incomplete_part_downloads_and_keeps_complete_zips(paths):
+    paths.downloads.mkdir(parents=True)
+    part = paths.downloads / f"{ZIP}.part"
+    kept_zip = paths.downloads / ZIP
+    part.write_bytes(b"partial")
+    kept_zip.write_bytes(b"complete")
+    AOTR.unpack_dir(paths).mkdir(parents=True)
+
+    AOTR.clean_up(paths)
+
+    assert not AOTR.unpack_dir(paths).exists()
+    assert not part.exists()
+    assert kept_zip.exists()
