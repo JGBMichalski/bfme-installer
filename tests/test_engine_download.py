@@ -261,8 +261,7 @@ def test_a_wrong_sized_200_response_does_not_overwrite_a_partial_download(tmp_pa
     part.write_bytes(DATA[:700_000])
     error_page = b"<html>Mirror link expired</html>"
     url, _requests, thread = _run_raw_http_server(
-        [f"HTTP/1.1 200 OK\r\nContent-Length: {len(error_page)}\r\n\r\n".encode() + error_page]
-        * (Download.RETRIES + 1)
+        [f"HTTP/1.1 200 OK\r\nContent-Length: {len(error_page)}\r\n\r\n".encode() + error_page] * (Download.RETRIES + 1)
     )
 
     with pytest.raises(SetupError, match="did not resume"):

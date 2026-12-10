@@ -123,9 +123,7 @@ class Download:
                 # A server that ignores the range sends the whole file again; refuse to clobber a partial download
                 # with a wrong-sized response (such as an expired mirror link returning an HTML page).
                 if start and expected is not None and length != expected:
-                    raise OSError(
-                        f"Server did not resume {self.dest.name} (HTTP {response.status}, {length} bytes)."
-                    )
+                    raise OSError(f"Server did not resume {self.dest.name} (HTTP {response.status}, {length} bytes).")
                 if not start and expected is not None and length is not None and length != expected:
                     raise OSError(f"Unexpected size for {self.dest.name} ({length} of {expected} bytes).")
                 start = 0
