@@ -47,7 +47,7 @@ class Controller:
         self.jobs = jobs or Engine()  # the tests give a stand-in
         self.model = SetupModel()
         self._on_change = on_change
-        self.apps = AppLauncher(self.jobs.open_program, on_change)
+        self.apps = AppLauncher(self.jobs.open_program, on_change, on_event=self._app_event)
         self._offer = offer  # what the shortcut that opened the wizard wanted, used once (see start)
 
     def start(self) -> None:
@@ -254,6 +254,11 @@ class Controller:
         """Handle an event from a running job."""
         self.model.feed_event(event)
         self._on_change()
+
+    def _app_event(self, event: Event) -> None:
+        """Record logs and warnings from a launched program without altering setup state."""
+        if isinstance(event, (events.Log, events.Warn)):
+            self.model.feed_event(event)
 
     def _status_done(self, code: int) -> None:
         """Handle the completion of the status job."""

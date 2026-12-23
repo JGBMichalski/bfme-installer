@@ -42,8 +42,8 @@ class Job(Context, ABC):
         self.step: str | None = None
 
     @abstractmethod
-    def body(self) -> None:
-        """What the job does. Raises SetupError when it fails."""
+    def body(self) -> int | None:
+        """What the job does. Raises SetupError when it fails, or returns an exit status (None means OK)."""
 
     def run(self) -> int:
         """Run the body and turn how it ended into events and an exit status."""
@@ -54,7 +54,7 @@ class Job(Context, ABC):
             return FAILED
 
         try:
-            self.body()
+            code = self.body()
         except JobCancelled:
             self.emit(Cancelled())
             self.emit(Log("Stopped before the next step."))
@@ -64,7 +64,7 @@ class Job(Context, ABC):
             self.emit(Error(self.step, str(error)))
             return FAILED
 
-        return OK
+        return OK if code is None else code
 
     # Steps
 
@@ -401,7 +401,7 @@ class OpenJob(Job):
         super().__init__(*args, **kwargs)
         self.key = key
 
-    def body(self) -> None:
+    def body(self) -> int:
         chosen = program(self.key)
 
         with self.lock():
@@ -414,7 +414,7 @@ class OpenJob(Job):
             self.ensure_prefix(probe=False)
             chosen.prepare_to_open(self)
 
-        chosen.open(self)
+        return chosen.open(self)
 
 
 class Engine:

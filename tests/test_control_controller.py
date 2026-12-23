@@ -668,3 +668,29 @@ def test_set_storage_adopting_a_complete_prefix_transitions_to_done(fake):
 
     assert fake.c.model.is_installed("aotr")
     assert fake.c.model.known.storage_path == "/run/media/alice/SSD/BFME"
+
+
+# Opening programs through AppLauncher
+
+
+def test_opening_a_program_forwards_logs_and_warnings_and_surfaces_setup_errors(fake):
+    from bfme_wizard.engine.events import Error, Log, Warn
+    from tests.helpers import wait_for
+
+    fake.started()
+
+    def failing_open(program, emit, cancel=None):
+        emit(Warn("Could not check for Arena updates. Starting the installed version."))
+        emit(Log("ERROR: Arena download failed its checksum check."))
+        emit(Error(None, "Arena download failed its checksum check."))
+        return 1
+
+    fake.c.apps.open_program = failing_open
+    fake.c.open_app("arena")
+    wait_for(5000, lambda: fake.c.apps.state["arena"] != "running")
+
+    assert fake.c.apps.state["arena"] == "error"
+    assert fake.c.apps.errors["arena"] == "Arena download failed its checksum check."
+    assert fake.c.model.error is None  # setup model error stays untouched
+    assert "WARNING: Could not check for Arena updates." in fake.c.model.log_text()
+    assert "ERROR: Arena download failed its checksum check." in fake.c.model.log_text()

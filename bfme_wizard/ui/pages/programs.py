@@ -13,6 +13,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
+from ...control.apps import LAUNCH_ERROR_FALLBACK, QUICK_EXIT_NOTE
 from ...control.controller import Controller
 from ...engine.programs import PROGRAMS, TOOLS, Program, program
 from ..widgets import program_icon
@@ -64,6 +65,9 @@ class ProgramsPage:
         key = (
             tuple(m.is_installed(p.key) for p in self._items),
             tuple(c.apps.state[p.key] for p in self._items),
+            tuple(c.apps.errors[p.key] for p in self._items),
+            tuple(c.apps.updating[p.key] for p in self._items),
+            tuple(c.apps.speed[p.key] for p in self._items),
             m.state,
             m.removing,
             c.checking,
@@ -114,13 +118,28 @@ class ProgramsPage:
         row.add_suffix(button)
         return row
 
-    @staticmethod
-    def _installed_text(info: Program, running: list[Program]) -> str:
+    def _installed_text(self, info: Program, running: list[Program]) -> str:
+        apps = self.controller.apps
+        state = apps.state[info.key]
+
         if info in running:
+            if apps.updating[info.key]:
+                return apps.running_label(info.key)
             return "Running. Close it to remove it."
+
+        note: str | None = None
+        if state == "error":
+            note = apps.errors[info.key] or LAUNCH_ERROR_FALLBACK
+        elif state == "quick":
+            note = QUICK_EXIT_NOTE
+
         if running:
-            return f"Installed. Close {_join([p.name for p in running])} to remove it."
-        return "Installed"
+            close_note = f"Close {_join([p.name for p in running])} to remove it."
+            if note is not None:
+                return f"{note.rstrip('.')}. {close_note}"
+            return f"Installed. {close_note}"
+
+        return note if note is not None else "Installed"
 
     def _missing_text(self, info: Program) -> str:
         text = f"Not installed. {info.summary}."

@@ -72,6 +72,28 @@ def test_a_running_program_shows_that_and_a_quick_exit_says_so_softly(gtk):
     assert any("Closed after a few seconds" in line for line in text)
 
 
+def test_a_program_that_failed_to_start_shows_the_error_message_and_keeps_open(gtk):
+    c, page = home_page(ALL)
+    c.apps.state["arena"] = "error"
+    c.apps.errors["arena"] = "Arena download failed its checksum check."
+    page.refresh()
+    assert [b.get_label() for b in buttons(page.content, gtk)] == ["Open"] * 3
+    assert "Arena download failed its checksum check." in labels(page.content, gtk, "error")
+    assert not any("Closed after a few seconds" in line for line in labels(page.content, gtk))
+
+
+def test_an_updating_arena_shows_updating_status_and_download_speed(gtk):
+    c, page = home_page(ALL)
+    c.apps.state["arena"] = "running"
+    c.apps.updating["arena"] = True
+    page.refresh()
+    assert "Updating..." in labels(page.content, gtk)
+
+    c.apps.speed["arena"] = 3_200_000
+    page.refresh()
+    assert "Updating... · 3.2 MB/s" in labels(page.content, gtk)
+
+
 def test_with_nothing_installed_it_points_at_the_button_that_installs(gtk):
     # Not reachable through a real status (the setup is not complete then), but the page must not be a blank.
     _c, page = home_page(status())
