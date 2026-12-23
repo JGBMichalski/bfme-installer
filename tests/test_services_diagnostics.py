@@ -127,3 +127,63 @@ def test_log_helpers(tmp_path):
     assert Diagnostics(d).any_log().name == "prefix-create.log"
     assert Diagnostics(d).tail(d / "prefix-create.log", 2) == "b\nc"
     assert "could not read" in Diagnostics(d).tail(d / "nope.log")
+
+
+def test_system_lines_probes_vulkan_with_configured_gpu_and_runs_lspci_once(tmp_path, monkeypatch):
+    from bfme_wizard.engine.graphics import Graphics
+
+    calls = tmp_path / "lspci.calls"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    lspci = bin_dir / "lspci"
+    lspci.write_text(
+        f"#!/bin/sh\necho call >> '{calls}'\n"
+        "printf '%s\\n' "
+        "'00:02.0 VGA compatible controller [0300]: Intel Iris Xe [8086:46a6]' "
+        "'01:00.0 Display controller [0380]: AMD Radeon RX 6600M [1002:73ff]'\n"
+    )
+    lspci.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir))
+
+    seen = []
+
+    def fake_probe(extra_env=None):
+        seen.append(extra_env)
+        return "vulkan", "Vulkan 1.4 on Intel Iris Xe"
+
+    monkeypatch.setattr(Graphics, "probe", fake_probe)
+
+    paths = Paths(tmp_path / "data")
+    paths.base.mkdir()
+    paths.config.write_text("BFME_GPU=integrated\n")
+
+    lines = Diagnostics(paths.logs, {}, paths=paths).system_lines()
+
+    assert "Vulkan: Vulkan 1.4 on Intel Iris Xe (suits Vulkan)" in lines
+    assert seen == [{"DRI_PRIME": "0", "MESA_VK_DEVICE_SELECT": "8086:46a6!"}]
+    assert calls.read_text().splitlines() == ["call"]
+
+
+def test_report_uses_models_gpu_selection_for_vulkan_probe(tmp_path, monkeypatch):
+    from bfme_wizard.engine.graphics import Graphics
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    lspci = bin_dir / "lspci"
+    lspci.write_text(
+        "#!/bin/sh\n"
+        "printf '%s\\n' "
+        "'00:02.0 VGA compatible controller [0300]: Intel Iris Xe [8086:46a6]' "
+        "'01:00.0 Display controller [0380]: AMD Radeon RX 6600M [1002:73ff]'\n"
+    )
+    lspci.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir))
+
+    seen = []
+    monkeypatch.setattr(Graphics, "probe", lambda extra_env=None: (seen.append(extra_env), ("vulkan", "Vulkan 1.4"))[1])
+
+    model = SetupModel()
+    model.status = status(gpu="dedicated")
+    Diagnostics(tmp_path).report("dev", model)
+
+    assert seen == [{"DRI_PRIME": "1", "MESA_VK_DEVICE_SELECT": "1002:73ff!"}]

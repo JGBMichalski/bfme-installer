@@ -35,14 +35,33 @@ class Proton:
     )
     SHA256 = "62e99e029a18fa313e6fa63d42390918101730a940e3491c54d9d58cab887c69"
     D3D_DLLS = "d3d8,d3d9,d3d10core,d3d11,dxgi"
+    NVIDIA_OFFLOAD = {
+        "__NV_PRIME_RENDER_OFFLOAD": "1",
+        "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
+        "__VK_LAYER_NV_optimus": "NVIDIA_only",
+    }
 
     def __init__(
-        self, paths: Paths, config: Config, path: str | None = None, environ: dict[str, str] | None = None
+        self,
+        paths: Paths,
+        config: Config,
+        path: str | None = None,
+        environ: dict[str, str] | None = None,
+        cards: GraphicsCards | None = None,
     ) -> None:
         self.paths = paths
         self.config = config
         self._path = path
         self.environ = environ
+        self._cards = cards
+
+    @property
+    def cards(self) -> GraphicsCards:
+        """The graphics cards of this computer, read once per Proton instance."""
+        if self._cards is None:
+            self._cards = GraphicsCards()
+
+        return self._cards
 
     @property
     def folder(self) -> Path:
@@ -118,19 +137,52 @@ class Proton:
 
         return str(target)
 
-    def _dedicated_card(self, env: dict[str, str]) -> None:
-        """Send the programs to the dedicated card: NVIDIA's render offload, and DRI_PRIME for one that Mesa drives
-        (AMD)."""
-        env["__NV_PRIME_RENDER_OFFLOAD"] = "1"
-        env["__GLX_VENDOR_LIBRARY_NAME"] = "nvidia"
-        env["__VK_LAYER_NV_optimus"] = "NVIDIA_only"
-        env["DRI_PRIME"] = "1"
+    @classmethod
+    def _dedicated_card(cls, env: dict[str, str], cards: GraphicsCards) -> None:
+        """Send the programs to the dedicated card: NVIDIA PRIME render offload when an NVIDIA card is present,
+        otherwise Mesa's DRI_PRIME (and Vulkan device selection when a discrete Mesa PCI ID is known)."""
+        if cards.has_nvidia:
+            env.update(cls.NVIDIA_OFFLOAD)
+            return
 
-    def _integrated_card(self, env: dict[str, str]) -> None:
-        """Keep the programs on the built-in card: hide NVIDIA from Vulkan and OpenGL, and no DRI_PRIME offload."""
-        env["__VK_LAYER_NV_optimus"] = "non_NVIDIA_only"
-        env["__GLX_VENDOR_LIBRARY_NAME"] = "mesa"
+        env["DRI_PRIME"] = "1"
+        dedicated = cards.dedicated_mesa
+
+        if dedicated is not None and dedicated.pci_id is not None:
+            env["MESA_VK_DEVICE_SELECT"] = f"{dedicated.pci_id}!"
+
+    @classmethod
+    def _integrated_card(cls, env: dict[str, str], cards: GraphicsCards) -> None:
+        """Keep the programs on the built-in card: hide NVIDIA when present, disable DRI_PRIME, and pin the
+        integrated Mesa GPU for Vulkan when its PCI ID is known."""
+        if cards.has_nvidia:
+            env["__VK_LAYER_NV_optimus"] = "non_NVIDIA_only"
+            env["__GLX_VENDOR_LIBRARY_NAME"] = "mesa"
+
         env["DRI_PRIME"] = "0"
+        integrated = cards.integrated_mesa
+
+        if integrated is not None and integrated.pci_id is not None:
+            env["MESA_VK_DEVICE_SELECT"] = f"{integrated.pci_id}!"
+
+    @classmethod
+    def gpu_env_for(cls, gpu: str, cards: GraphicsCards | None = None) -> dict[str, str]:
+        """Environment variables for a GPU selection (`auto`, `dedicated`, or `integrated`)."""
+        detected = cards if cards is not None else GraphicsCards()
+        env: dict[str, str] = {}
+
+        if gpu == "dedicated":
+            cls._dedicated_card(env, detected)
+        elif gpu == "integrated":
+            cls._integrated_card(env, detected)
+        elif detected.nvidia_offload:
+            env.update(cls.NVIDIA_OFFLOAD)
+
+        return env
+
+    def gpu_env(self) -> dict[str, str]:
+        """Environment variables for this Proton's GPU selection."""
+        return self.gpu_env_for(self.config.gpu, self.cards)
 
     def _dxvk_config(self, env: dict[str, str]) -> str:
         """DXVK's settings for the games. Any the player set in DXVK_CONFIG come after, so theirs win."""
@@ -148,15 +200,7 @@ class Proton:
         env = self._environ()
         env["WINEPREFIX"] = str(self.paths.prefix)
         env["DXVK_STATE_CACHE_PATH"] = str(self.paths.base / "dxvk-cache")
-
-        if self.config.gpu == "dedicated":
-            self._dedicated_card(env)
-        elif self.config.gpu == "integrated":
-            self._integrated_card(env)
-        elif GraphicsCards().nvidia_offload:
-            env["__NV_PRIME_RENDER_OFFLOAD"] = "1"
-            env["__GLX_VENDOR_LIBRARY_NAME"] = "nvidia"
-            env["__VK_LAYER_NV_optimus"] = "NVIDIA_only"
+        env.update(self.gpu_env())
 
         env["DXVK_CONFIG"] = self._dxvk_config(env)
 

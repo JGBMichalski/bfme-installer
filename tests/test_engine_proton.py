@@ -19,6 +19,27 @@ LSPCI_TWO_CARDS = (
     "01:00.0 3D controller: NVIDIA Corporation TU106GLM [Quadro RTX 3000 Mobile]\n"
 )
 LSPCI_ONE_CARD = "01:00.0 VGA compatible controller: NVIDIA Corporation GA104 [GeForce RTX 3070]\n"
+LSPCI_INTEL_NVIDIA_NN = (
+    "00:02.0 VGA compatible controller [0300]: Intel Corporation CometLake-H GT2 [UHD Graphics] [8086:9bc4] (rev 05)\n"
+    "01:00.0 3D controller [0302]: NVIDIA Corporation TU106GLM [Quadro RTX 3000 Mobile] [10de:1f36] (rev a1)\n"
+)
+LSPCI_INTEL_AMD = (
+    "00:02.0 VGA compatible controller: Intel Corporation Alder Lake-P GT2\n"
+    "01:00.0 Display controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 23 [Radeon RX 6600M]\n"
+)
+LSPCI_INTEL_AMD_NN = (
+    "00:02.0 VGA compatible controller [0300]: Intel Corporation Alder Lake-P GT2 [Iris Xe Graphics] [8086:46a6] (rev 0c)\n"
+    "01:00.0 Display controller [0380]: Advanced Micro Devices, Inc. [AMD/ATI] Navi 23 [Radeon RX 6600M] [1002:73ff] (rev c3)\n"
+)
+LSPCI_AMD_AMD_VGA_NN = (
+    "03:00.0 VGA compatible controller [0300]: Advanced Micro Devices, Inc. [AMD/ATI] Navi 23 [Radeon RX 6600M] [1002:73ff] (rev c3)\n"
+    "07:00.0 VGA compatible controller [0300]: Advanced Micro Devices, Inc. [AMD/ATI] Cezanne [Radeon Vega Series / Radeon Vega Mobile Series] [1002:1638] (rev c5)\n"
+)
+LSPCI_AMD_AMD_DISPLAY_NN = (
+    "03:00.0 Display controller [0380]: Advanced Micro Devices, Inc. [AMD/ATI] Device [1002:73ff]\n"
+    "07:00.0 VGA compatible controller [0300]: Advanced Micro Devices, Inc. [AMD/ATI] Device [1002:1638]\n"
+)
+LSPCI_SINGLE_AMD_NN = "01:00.0 VGA compatible controller [0300]: Advanced Micro Devices, Inc. [AMD/ATI] Navi 22 [Radeon RX 6700 XT] [1002:73df] (rev c1)\n"
 
 
 def executable(path, text):
@@ -347,7 +368,18 @@ def card_env(tmp_path, monkeypatch, gpu, lspci):
     return Proton(Paths(tmp_path / "data"), Config(gpu=gpu), "p", {}).env(True)
 
 
-CARD_VARIABLES = ("__NV_PRIME_RENDER_OFFLOAD", "__GLX_VENDOR_LIBRARY_NAME", "__VK_LAYER_NV_optimus", "DRI_PRIME")
+CARD_VARIABLES = (
+    "__NV_PRIME_RENDER_OFFLOAD",
+    "__GLX_VENDOR_LIBRARY_NAME",
+    "__VK_LAYER_NV_optimus",
+    "DRI_PRIME",
+    "MESA_VK_DEVICE_SELECT",
+)
+NVIDIA_INTEGRATED = {
+    "__VK_LAYER_NV_optimus": "non_NVIDIA_only",
+    "__GLX_VENDOR_LIBRARY_NAME": "mesa",
+    "DRI_PRIME": "0",
+}
 
 
 def card_choice(env):
@@ -365,17 +397,77 @@ def card_choice(env):
     [
         ("auto", LSPCI_TWO_CARDS, NVIDIA_OFFLOAD),
         ("auto", LSPCI_ONE_CARD, {}),
-        ("dedicated", LSPCI_ONE_CARD, {**NVIDIA_OFFLOAD, "DRI_PRIME": "1"}),
-        ("dedicated", LSPCI_TWO_CARDS, {**NVIDIA_OFFLOAD, "DRI_PRIME": "1"}),
-        (
-            "integrated",
-            LSPCI_TWO_CARDS,
-            {"__VK_LAYER_NV_optimus": "non_NVIDIA_only", "__GLX_VENDOR_LIBRARY_NAME": "mesa", "DRI_PRIME": "0"},
-        ),
+        ("dedicated", LSPCI_ONE_CARD, NVIDIA_OFFLOAD),
+        ("dedicated", LSPCI_TWO_CARDS, NVIDIA_OFFLOAD),
+        ("integrated", LSPCI_TWO_CARDS, NVIDIA_INTEGRATED),
+        ("auto", LSPCI_INTEL_NVIDIA_NN, NVIDIA_OFFLOAD),
+        ("dedicated", LSPCI_INTEL_NVIDIA_NN, NVIDIA_OFFLOAD),
+        ("integrated", LSPCI_INTEL_NVIDIA_NN, {**NVIDIA_INTEGRATED, "MESA_VK_DEVICE_SELECT": "8086:9bc4!"}),
+        ("auto", LSPCI_INTEL_AMD, {}),
+        ("dedicated", LSPCI_INTEL_AMD, {"DRI_PRIME": "1"}),
+        ("integrated", LSPCI_INTEL_AMD, {"DRI_PRIME": "0"}),
+        ("auto", LSPCI_INTEL_AMD_NN, {}),
+        ("dedicated", LSPCI_INTEL_AMD_NN, {"DRI_PRIME": "1", "MESA_VK_DEVICE_SELECT": "1002:73ff!"}),
+        ("integrated", LSPCI_INTEL_AMD_NN, {"DRI_PRIME": "0", "MESA_VK_DEVICE_SELECT": "8086:46a6!"}),
+        ("dedicated", LSPCI_AMD_AMD_VGA_NN, {"DRI_PRIME": "1", "MESA_VK_DEVICE_SELECT": "1002:73ff!"}),
+        ("integrated", LSPCI_AMD_AMD_VGA_NN, {"DRI_PRIME": "0", "MESA_VK_DEVICE_SELECT": "1002:1638!"}),
+        ("dedicated", LSPCI_AMD_AMD_DISPLAY_NN, {"DRI_PRIME": "1", "MESA_VK_DEVICE_SELECT": "1002:73ff!"}),
+        ("integrated", LSPCI_AMD_AMD_DISPLAY_NN, {"DRI_PRIME": "0", "MESA_VK_DEVICE_SELECT": "1002:1638!"}),
+        ("auto", LSPCI_SINGLE_AMD_NN, {}),
+        ("dedicated", LSPCI_SINGLE_AMD_NN, {"DRI_PRIME": "1"}),
+        ("integrated", LSPCI_SINGLE_AMD_NN, {"DRI_PRIME": "0"}),
+        ("auto", "", {}),
+        ("dedicated", "", {"DRI_PRIME": "1"}),
+        ("integrated", "", {"DRI_PRIME": "0"}),
     ],
 )
 def test_the_graphics_card_the_player_chose(tmp_path, monkeypatch, gpu, lspci, expected):
     assert card_choice(card_env(tmp_path, monkeypatch, gpu, lspci)) == expected
+
+
+@pytest.mark.parametrize(
+    "gpu, expected",
+    [
+        ("auto", {}),
+        ("dedicated", {"DRI_PRIME": "1"}),
+        ("integrated", {"DRI_PRIME": "0"}),
+    ],
+)
+def test_card_selection_falls_back_cleanly_without_lspci(tmp_path, monkeypatch, gpu, expected):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    env = Proton(Paths(tmp_path / "data"), Config(gpu=gpu), "p", {}).env(True)
+
+    assert card_choice(env) == expected
+
+
+def test_lspci_falls_back_when_numeric_flag_is_unsupported(tmp_path, monkeypatch):
+    executable(
+        tmp_path / "bin" / "lspci",
+        f"#!/bin/sh\nif [ \"$1\" = \"-nn\" ]; then exit 1; fi\nprintf '%s' '{LSPCI_TWO_CARDS}'\n",
+    )
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+
+    cards = GraphicsCards()
+
+    assert cards.count == 2
+    assert cards.nvidia_offload is True
+
+
+def test_proton_caches_graphics_cards_across_env_calls(tmp_path, monkeypatch):
+    calls = tmp_path / "lspci.calls"
+    executable(
+        tmp_path / "bin" / "lspci",
+        f"#!/bin/sh\necho call >> '{calls}'\nprintf '%s' '{LSPCI_INTEL_AMD_NN}'\n",
+    )
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+
+    proton = Proton(Paths(tmp_path / "data"), Config(gpu="dedicated"), "p", {})
+    first = proton.env(True)
+    second = proton.env(False)
+
+    assert first["DRI_PRIME"] == "1"
+    assert second["DRI_PRIME"] == "1"
+    assert calls.read_text().splitlines() == ["call"]
 
 
 def test_the_cards_are_listed_as_lspci_names_them(tmp_path, monkeypatch):

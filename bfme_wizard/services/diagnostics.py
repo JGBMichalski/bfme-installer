@@ -11,11 +11,13 @@ import re
 from pathlib import Path
 
 from ..control.model import SetupModel
+from ..engine.config import GPUS, ConfigError, ConfigFile
 from ..engine.games import GAMES
 from ..engine.graphics import Graphics, GraphicsCards
 from ..engine.logs import RunLogs
 from ..engine.overlay_pattern import OverlayPattern
 from ..engine.paths import Paths
+from ..engine.proton import Proton
 from ..engine.storage import fs_type
 
 
@@ -95,8 +97,22 @@ class Diagnostics:
 
         return match.group(1)
 
-    def _vulkan(self) -> str:
-        backend, why = Graphics.probe()
+    def _configured_gpu(self) -> str:
+        """The player's configured GPU selection, or 'auto' when unset or unreadable."""
+        if self.paths is not None:
+            try:
+                return ConfigFile(self.paths.config).load(self.environ).gpu
+            except ConfigError:
+                return "auto"
+
+        env = os.environ if self.environ is None else self.environ
+        gpu = env.get("BFME_GPU") or "auto"
+        return gpu if gpu in GPUS else "auto"
+
+    def _vulkan(self, cards: GraphicsCards | None = None, gpu: str | None = None) -> str:
+        selected = self._configured_gpu() if gpu is None else gpu
+        gpu_env = Proton.gpu_env_for(selected, cards)
+        backend, why = Graphics.probe(gpu_env)
 
         if backend == "unknown":
             return why
@@ -132,7 +148,7 @@ class Diagnostics:
 
         return str(paths.storage)
 
-    def system_lines(self) -> list[str]:
+    def system_lines(self, gpu: str | None = None) -> list[str]:
         """What a bug report about the display, the graphics or the window needs to know about the computer.
 
         The window mode and click-offset problems depend on the session (X11 or Wayland) and the desktop; the graphics
@@ -144,16 +160,16 @@ class Diagnostics:
             f"System: {self._os_name()}, kernel {platform.release()}",
             f"Desktop: {env.get('XDG_CURRENT_DESKTOP') or 'unknown'}, {self._session(env)} session",
         ]
-        gpus = GraphicsCards().names
+        cards = GraphicsCards()
 
-        for gpu in gpus:
-            lines.append(f"Graphics card: {gpu}")
+        for card in cards.names:
+            lines.append(f"Graphics card: {card}")
 
-        if not gpus:
+        if not cards.names:
             lines.append("Graphics card: unknown")
 
         lines.append(f"NVIDIA driver: {self._nvidia_driver() or 'none'}")
-        lines.append(f"Vulkan: {self._vulkan()}")
+        lines.append(f"Vulkan: {self._vulkan(cards=cards, gpu=gpu)}")
         return lines
 
     def report(self, version: str, model: SetupModel, system: list[str] | None = None) -> str:
@@ -173,7 +189,8 @@ class Diagnostics:
         ]
 
         if system is None:
-            system = self.system_lines()
+            gpu = status.gpu if status is not None else None
+            system = self.system_lines(gpu=gpu)
 
         out += system
 

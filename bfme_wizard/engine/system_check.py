@@ -10,10 +10,11 @@ from pathlib import Path
 from .config import Config
 from .events import Check, Emit, Fix, Log
 from .game_environment import GameEnvironment
-from .graphics import Graphics
+from .graphics import Graphics, GraphicsCards
 from .overlay_pattern import OverlayPattern
 from .paths import Paths
 from .programs import ARENA
+from .proton import Proton
 from .storage import is_portal_path, validate_storage
 
 
@@ -44,11 +45,21 @@ class SystemCheck:
         config: Config,
         lib_root: Path | None = None,
         environ: dict[str, str] | None = None,
+        cards: GraphicsCards | None = None,
     ) -> None:
         self.paths = paths
         self.config = config
         self.lib_root = lib_root or self.LIB_ROOT
         self.environ = environ
+        self._cards = cards
+
+    @property
+    def cards(self) -> GraphicsCards:
+        """The graphics cards of this computer, read once per check run."""
+        if self._cards is None:
+            self._cards = GraphicsCards()
+
+        return self._cards
 
     def flatpak_32bit_missing(self) -> bool:
         """Whether the 32-bit Flatpak extensions are missing. Flatpak does not install them for apps outside Flathub, and
@@ -99,9 +110,10 @@ class SystemCheck:
         return path
 
     def _graphics_check(self) -> Check:
-        config = self.config
         """What the computer supports, and whether the chosen backend matches it."""
-        backend, why = Graphics.probe()
+        config = self.config
+        gpu_env = Proton.gpu_env_for(config.gpu, self.cards)
+        backend, why = Graphics.probe(gpu_env)
         using = f"Using {Graphics.label(config.graphics)}."
 
         if backend == "unknown":

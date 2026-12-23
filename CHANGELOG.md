@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Choosing the dedicated or integrated graphics card now works properly on computers without an NVIDIA card (such as Intel or AMD integrated graphics paired with an AMD dedicated card), and Vulkan detection now checks the graphics card you chose.
+
 ## [3.2.0]
 
 ### Added
