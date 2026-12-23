@@ -12,10 +12,11 @@ from typing import IO
 
 from .config import DEFAULT_PROTONPATH, Config
 from .download import Download, Progress
-from .errors import SetupError
+from .errors import JobCancelled, SetupError
 from .events import Emit, Log, report_speed
 from .graphics import GraphicsCards
 from .paths import Paths
+from .processes import track_process
 
 NO_WINE_SERVER = (
     "Could not find the Wine server to close the programs in the game environment. Close any that are still open."
@@ -40,6 +41,8 @@ class Proton:
         "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
         "__VK_LAYER_NV_optimus": "NVIDIA_only",
     }
+    POLL_SEC = 0.1
+    TERMINATE_TIMEOUT_SEC = 5.0
 
     def __init__(
         self,
@@ -111,7 +114,10 @@ class Proton:
             on_speed = report_speed(emit)
 
         Download(url or self.URL, tarball, on_progress, cancel, on_speed).run()
-        Download.verify_sha256(tarball, sha256 or self.SHA256)
+        Download.verify_sha256(tarball, sha256 or self.SHA256, cancel=cancel, on_progress=on_progress)
+
+        if cancel is not None and cancel.is_set():
+            raise JobCancelled()
 
         # Unpack beside the final place and rename when done, so an interrupted unpack cannot leave a Proton that looks
         # installed but is missing files.
@@ -121,21 +127,35 @@ class Proton:
         tmp.mkdir(parents=True)
 
         try:
-            with tarfile.open(tarball) as archive:
-                archive.extractall(tmp, filter="tar")
-        except (tarfile.TarError, OSError) as error:
-            raise SetupError("Proton could not be unpacked. Try again.") from error
+            try:
+                with tarfile.open(tarball) as archive:
+                    archive.extractall(tmp, members=self._cancellable_members(archive, cancel), filter="tar")
+            except (tarfile.TarError, OSError) as error:
+                raise SetupError("Proton could not be unpacked. Try again.") from error
 
-        unpacked = tmp / DEFAULT_PROTONPATH
+            unpacked = tmp / DEFAULT_PROTONPATH
 
-        if not (unpacked / "toolmanifest.vdf").is_file():
-            raise SetupError(f"Proton was not found after extracting {tarball}.")
+            if not (unpacked / "toolmanifest.vdf").is_file():
+                raise SetupError(f"Proton was not found after extracting {tarball}.")
 
-        unpacked.rename(target)
-        shutil.rmtree(tmp)
+            unpacked.rename(target)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
         tarball.unlink()
 
         return str(target)
+
+    @staticmethod
+    def _cancellable_members(archive: tarfile.TarFile, cancel: threading.Event | None):
+        """Yield tar archive members one at a time, raising JobCancelled if `cancel` is set."""
+        for member in archive:
+            if cancel is not None and cancel.is_set():
+                raise JobCancelled()
+            yield member
+
+        if cancel is not None and cancel.is_set():
+            raise JobCancelled()
 
     @classmethod
     def _dedicated_card(cls, env: dict[str, str], cards: GraphicsCards) -> None:
@@ -256,9 +276,53 @@ class Proton:
             [self.umu_run(), *args], env=env, stdout=sink, stderr=sink, stdin=subprocess.DEVNULL, cwd=cwd
         )
 
-    def run(self, args: list[str], inprefix: bool, output: IO | None = None, cwd: Path | None = None) -> int:
+    def run(
+        self,
+        args: list[str],
+        inprefix: bool,
+        output: IO | None = None,
+        cwd: Path | None = None,
+        cancel: threading.Event | None = None,
+    ) -> int:
         """Run a program in the game environment and wait for it. Returns its exit status."""
-        return self.start(args, inprefix, output, cwd).wait()
+        if cancel is not None and cancel.is_set():
+            raise JobCancelled()
+
+        process = self.start(args, inprefix, output, cwd)
+
+        if cancel is None:
+            return process.wait()
+
+        with track_process(cancel, process, lambda: self.stop_session(timeout=2)):
+            while True:
+                if cancel.is_set():
+                    self._cancel_process(process)
+                    raise JobCancelled()
+
+                try:
+                    return process.wait(timeout=self.POLL_SEC)
+                except subprocess.TimeoutExpired:
+                    continue
+
+    def _cancel_process(self, process: subprocess.Popen) -> None:
+        """Terminate a running Proton process, end its Wine session, and wait briefly for it to exit."""
+        if process.poll() is None:
+            try:
+                process.terminate()
+            except OSError:
+                pass
+
+        self.stop_session(timeout=self.TERMINATE_TIMEOUT_SEC)
+
+        if process.poll() is None:
+            try:
+                process.wait(timeout=self.TERMINATE_TIMEOUT_SEC)
+            except subprocess.TimeoutExpired:
+                try:
+                    process.kill()
+                    process.wait(timeout=1.0)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
 
     def _folders(self) -> list[Path]:
         """Where this Proton may be: at its path, or where umu keeps the Protons it downloads."""
@@ -289,7 +353,7 @@ class Proton:
 
         return None
 
-    def stop_session(self) -> bool:
+    def stop_session(self, timeout: float = 20) -> bool:
         """End every program in the Wine session and wait until it has saved and exited. False without a Wine server."""
         server = self.wineserver()
 
@@ -303,7 +367,7 @@ class Proton:
         subprocess.run([str(server), "-k"], **quiet)
 
         try:
-            subprocess.run([str(server), "-w"], timeout=20, **quiet)
+            subprocess.run([str(server), "-w"], timeout=timeout, **quiet)
         except subprocess.TimeoutExpired:
             pass
 

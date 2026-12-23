@@ -1,12 +1,14 @@
 """engine.game_environment: the game environment, its settings and the graphics backend."""
 
 import stat
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
 from bfme_wizard.engine.config import Config, ConfigFile
-from bfme_wizard.engine.errors import SetupError
+from bfme_wizard.engine.errors import JobCancelled, SetupError
 from bfme_wizard.engine.events import Log, Warn
 from bfme_wizard.engine.game_environment import GameEnvironment
 from bfme_wizard.engine.graphics import Graphics
@@ -124,6 +126,20 @@ def test_a_failed_creation_says_where_to_look_and_stays_unfinished(env, paths, m
 
     assert (paths.prefix / ".bfme-creating").exists()
     assert logs(events)[-1] == "umu: something broke"
+
+
+def test_cancelling_prefix_creation_stops_umu_and_leaves_creating_marker(tmp_path, env, paths):
+    executable(tmp_path / "bin" / "umu-run", "#!/bin/sh\nexec /bin/sleep 30\n")
+    cancel = threading.Event()
+    threading.Timer(0.15, cancel.set).start()
+    started = time.monotonic()
+
+    with pytest.raises(JobCancelled):
+        GameEnvironment(paths).create(context(paths, [].append, cancel=cancel, config=Config()))
+
+    assert time.monotonic() - started < 3.0
+    assert (paths.prefix / GameEnvironment.CREATING_MARKER).exists()
+    assert not GameEnvironment(paths).ready()
 
 
 # The settings
@@ -245,6 +261,39 @@ def test_a_setting_that_fails_one_by_one_is_a_warning(env, paths, monkeypatch):
     warnings = [e for e in events if isinstance(e, Warn)]
     assert warnings == [Warn(f"Could not set DisableHWAcceleration. See {paths.logs / 'prefix-settings.log'}")]
     assert (paths.prefix / f".bfme-settings-v{GameEnvironment.SETTINGS_VERSION}").exists()
+
+
+def test_cancelling_apply_settings_stops_import_cleans_reg_file_and_skips_marker(tmp_path, env, paths):
+    make_prefix(paths)
+    executable(tmp_path / "bin" / "umu-run", "#!/bin/sh\nexec /bin/sleep 30\n")
+    cancel = threading.Event()
+    threading.Timer(0.15, cancel.set).start()
+    started = time.monotonic()
+
+    with pytest.raises(JobCancelled):
+        GameEnvironment(paths).apply_settings(context(paths, [].append, cancel=cancel, config=Config()))
+
+    assert time.monotonic() - started < 3.0
+    assert not (paths.drive_c / GameEnvironment.SETTINGS_FILE).exists()
+    assert not (paths.prefix / f".bfme-settings-v{GameEnvironment.SETTINGS_VERSION}").exists()
+
+
+def test_cancelling_apply_settings_fallback_stops_remaining_reg_adds(tmp_path, env, paths, monkeypatch):
+    make_prefix(paths)
+    monkeypatch.setenv("IMPORT_FAIL", "1")
+    executable(
+        tmp_path / "bin" / "umu-run",
+        '#!/bin/sh\nprintf "%s\\n" "$*" >> "$UMU_LOG"\nif [ "$1" = reg ] && [ "$2" = import ]; then exit 1; fi\nexec /bin/sleep 30\n',
+    )
+    cancel = threading.Event()
+    threading.Timer(0.15, cancel.set).start()
+
+    with pytest.raises(JobCancelled):
+        GameEnvironment(paths).apply_settings(context(paths, [].append, cancel=cancel, config=Config()))
+
+    assert len(umu_calls(env)) == 2  # reg import + only the first reg add before cancellation
+    assert not (paths.drive_c / GameEnvironment.SETTINGS_FILE).exists()
+    assert not (paths.prefix / f".bfme-settings-v{GameEnvironment.SETTINGS_VERSION}").exists()
 
 
 def test_prepare_creates_a_missing_prefix_then_applies_the_settings(env, paths):

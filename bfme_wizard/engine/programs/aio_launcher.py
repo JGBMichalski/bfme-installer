@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -12,6 +13,7 @@ from ..download import Download
 from ..errors import JobCancelled, SetupError
 from ..events import Log, Warn, report_speed
 from ..paths import Paths
+from ..processes import track_process
 from ..proton import NO_WINE_SERVER
 from .arena import Arena
 from .base import Program, Shortcut
@@ -122,13 +124,31 @@ class AioLauncher(Program):
         with open(log, "w", encoding="utf-8") as out:
             process = proton.start([str(setup)], inprefix=False, output=out)
 
-            try:
-                done = self.wait_for_stable_file(exe, self.WAIT_SEC, cancel)
-            finally:
-                if not proton.stop_session():
-                    emit(Warn(NO_WINE_SERVER))
+            with track_process(cancel, process, lambda: proton.stop_session(timeout=2)):
+                try:
+                    done = self.wait_for_stable_file(exe, self.WAIT_SEC, cancel)
+                finally:
+                    stopped = proton.stop_session()
 
-                process.wait()
+                    if not stopped:
+                        emit(Warn(NO_WINE_SERVER))
+                        if process.poll() is None:
+                            try:
+                                process.terminate()
+                            except OSError:
+                                pass
+
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        try:
+                            process.terminate()
+                            process.wait(timeout=2)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.wait(timeout=1)
+                        except OSError:
+                            pass
 
         if not done:
             raise SetupError(f"The AIO Launcher was not installed. See {log}")
@@ -153,7 +173,11 @@ class AioLauncher(Program):
 
                 last = size
 
-            time.sleep(self.POLL_SEC)
+            if cancel is not None:
+                if cancel.wait(self.POLL_SEC):
+                    raise JobCancelled()
+            else:
+                time.sleep(self.POLL_SEC)
             waited += self.POLL_SEC
 
         return False

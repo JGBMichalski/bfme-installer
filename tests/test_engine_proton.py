@@ -2,13 +2,16 @@
 
 import hashlib
 import io
+import os
 import tarfile
+import threading
+import time
 
 import pytest
 
 from bfme_wizard.engine.config import DEFAULT_PROTONPATH, Config, ConfigFile
 from bfme_wizard.engine.download import Download
-from bfme_wizard.engine.errors import SetupError
+from bfme_wizard.engine.errors import JobCancelled, SetupError
 from bfme_wizard.engine.events import Log
 from bfme_wizard.engine.graphics import GraphicsCards
 from bfme_wizard.engine.paths import Paths
@@ -123,6 +126,7 @@ def test_a_tarball_without_proton_in_it_is_an_error(paths, file_server):
         Proton(paths, Config()).ensure(url=file_server.url("/p.tar.gz"), sha256=hashlib.sha256(data).hexdigest())
 
     assert not (paths.base / "proton" / DEFAULT_PROTONPATH).exists()
+    assert not (paths.base / "proton" / ".extracting").exists()
 
 
 def test_a_broken_tarball_is_an_error(paths, file_server):
@@ -131,6 +135,72 @@ def test_a_broken_tarball_is_an_error(paths, file_server):
 
     with pytest.raises(SetupError, match="Proton could not be unpacked"):
         Proton(paths, Config()).ensure(url=file_server.url("/p.tar.gz"), sha256=hashlib.sha256(data).hexdigest())
+
+    assert not (paths.base / "proton" / ".extracting").exists()
+
+
+def test_cancelling_mid_tar_extraction_cleans_up_extracting_dir_and_keeps_tarball(paths, file_server, monkeypatch):
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as archive:
+        for name, body in (
+            (f"{DEFAULT_PROTONPATH}/files/bin/wine", b"wine"),
+            (f"{DEFAULT_PROTONPATH}/files/lib/extra.dll", b"dll"),
+            (f"{DEFAULT_PROTONPATH}/toolmanifest.vdf", b"manifest"),
+        ):
+            info = tarfile.TarInfo(name)
+            info.size = len(body)
+            archive.addfile(info, io.BytesIO(body))
+    data = out.getvalue()
+    file_server.files["/p.tar.gz"] = data
+
+    cancel = threading.Event()
+    real_cancellable = Proton._cancellable_members
+    extracted = []
+
+    def cancel_after_first(archive, cancel_event):
+        for member in real_cancellable(archive, cancel_event):
+            extracted.append(member.name)
+            yield member
+            if len(extracted) == 1:
+                cancel.set()
+
+    monkeypatch.setattr(Proton, "_cancellable_members", staticmethod(cancel_after_first))
+
+    with pytest.raises(JobCancelled):
+        Proton(paths, Config()).ensure(
+            cancel=cancel, url=file_server.url("/p.tar.gz"), sha256=hashlib.sha256(data).hexdigest()
+        )
+
+    assert len(extracted) == 1
+    assert not (paths.base / "proton" / ".extracting").exists()
+    assert not (paths.base / "proton" / DEFAULT_PROTONPATH).exists()
+    assert (paths.downloads / f"{DEFAULT_PROTONPATH}.tar.gz").is_file()
+
+
+def test_cancelling_during_proton_checksum_stops_and_keeps_tarball(paths, file_server):
+    data = proton_tarball()
+    file_server.files["/p.tar.gz"] = data
+    cancel = threading.Event()
+    saw_download_done = False
+
+    def on_progress(percent: int) -> None:
+        nonlocal saw_download_done
+        if percent == 100 and not saw_download_done:
+            saw_download_done = True
+        elif saw_download_done:
+            cancel.set()
+
+    with pytest.raises(JobCancelled):
+        Proton(paths, Config()).ensure(
+            on_progress=on_progress,
+            cancel=cancel,
+            url=file_server.url("/p.tar.gz"),
+            sha256=hashlib.sha256(data).hexdigest(),
+        )
+
+    assert not (paths.base / "proton" / ".extracting").exists()
+    assert not (paths.base / "proton" / DEFAULT_PROTONPATH).exists()
+    assert (paths.downloads / f"{DEFAULT_PROTONPATH}.tar.gz").is_file()
 
 
 def test_protonpath_is_our_copy_once_it_is_there(paths):
@@ -298,6 +368,48 @@ def test_without_umu_run_it_says_so(tmp_path, monkeypatch, paths):
 
     with pytest.raises(SetupError, match="umu-run was not found"):
         Proton(paths, Config(), "p").run(["x"], inprefix=True)
+
+
+def test_run_cancels_running_process_and_ends_wine_session(tmp_path, monkeypatch, paths):
+    session_pid = tmp_path / "session.pid"
+    wineserver_log = tmp_path / "wineserver.log"
+    executable(
+        tmp_path / "bin" / "umu-run",
+        f"#!/bin/sh\nsleep 30 &\necho $! > '{session_pid}'\nwait\n",
+    )
+    executable(tmp_path / "bin" / "lspci", "#!/bin/sh\n")
+    executable(
+        tmp_path / "proton/files/bin/wineserver",
+        f'#!/bin/sh\necho "$*" >> \'{wineserver_log}\'\n[ "$1" = -k ] && kill "$(cat \'{session_pid}\')" 2>/dev/null\nexit 0\n',
+    )
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")
+
+    cancel = threading.Event()
+    threading.Timer(0.15, cancel.set).start()
+    started = time.monotonic()
+
+    with pytest.raises(JobCancelled):
+        Proton(paths, Config(), str(tmp_path / "proton")).run(["reg", "import", "x"], inprefix=True, cancel=cancel)
+
+    assert time.monotonic() - started < 3.0
+    assert wineserver_log.read_text() == "-k\n-w\n"
+    if session_pid.is_file():
+        pid = int(session_pid.read_text().strip())
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+
+
+def test_run_with_already_cancelled_event_never_starts_umu(tmp_path, monkeypatch, paths):
+    called = tmp_path / "called"
+    executable(tmp_path / "bin" / "umu-run", f"#!/bin/sh\ntouch '{called}'\n")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")
+    cancel = threading.Event()
+    cancel.set()
+
+    with pytest.raises(JobCancelled):
+        Proton(paths, Config(), "p").run(["x"], inprefix=True, cancel=cancel)
+
+    assert not called.exists()
 
 
 # Ending the Wine session

@@ -3,6 +3,7 @@
 import hashlib
 import os
 import threading
+import time
 
 import pytest
 
@@ -149,6 +150,18 @@ def test_waiting_stops_when_cancelled(tmp_path):
 
     with pytest.raises(JobCancelled):
         AIO_LAUNCHER.wait_for_stable_file(tmp_path / "f", 5, cancel)
+
+
+def test_wait_for_stable_file_wakes_immediately_on_cancel_despite_long_poll_interval(tmp_path, monkeypatch):
+    monkeypatch.setattr(AioLauncher, "POLL_SEC", 30)
+    cancel = threading.Event()
+    threading.Timer(0.1, cancel.set).start()
+    started = time.monotonic()
+
+    with pytest.raises(JobCancelled):
+        AIO_LAUNCHER.wait_for_stable_file(tmp_path / "missing", 60, cancel)
+
+    assert time.monotonic() - started < 2.0
 
 
 # The AIO Launcher
