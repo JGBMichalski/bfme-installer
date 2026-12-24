@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 from ...context import Context
 from ...download import Download
 from ...errors import JobCancelled, SetupError
-from ...events import Emit, Log, Progress, report_speed
+from ...events import Emit, Log, Progress, report_progress, report_speed, report_transfer
 from ...paths import Paths
 from ...processes import track_process
 from ..base import Program, Shortcut
@@ -267,12 +267,16 @@ class AgeOfTheRing(Program):
 
         emit(Log(f"Downloading {remote.name} ({remote.size // 1000000000} GB) from ModDB."))
 
-        def progress(percent: int) -> None:
-            emit(Progress(percent))
-
-        Download(remote.url, zip_path, progress, cancel, report_speed(emit), expected_size=remote.size).run()
+        Download(
+            remote.url,
+            zip_path,
+            cancel=cancel,
+            on_speed=report_speed(emit),
+            expected_size=remote.size,
+            on_transfer=report_transfer(emit),
+        ).run()
         emit(Log("Checking the download."))
-        Download.verify_md5(zip_path, remote.md5, cancel=cancel, on_progress=progress)
+        Download.verify_md5(zip_path, remote.md5, cancel=cancel, on_progress=report_progress(emit))
 
         return zip_path
 

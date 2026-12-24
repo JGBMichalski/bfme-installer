@@ -15,6 +15,7 @@ from pathlib import Path
 from .errors import JobCancelled, SetupError
 
 Progress = Callable[[int], None]
+Transfer = Callable[[int, int | None], None]  # (done_bytes, total_bytes)
 Speed = Callable[[int], None]  # bytes per second
 CONTENT_RANGE = re.compile(r"^bytes (\d+)-(\d+)/(\d+|\*)$")
 
@@ -38,6 +39,7 @@ class Download:
         cancel: threading.Event | None = None,
         on_speed: Speed | None = None,
         expected_size: int | None = None,
+        on_transfer: Transfer | None = None,
     ) -> None:
         self.url = url
         self.dest = dest
@@ -45,6 +47,7 @@ class Download:
         self.cancel = cancel
         self.on_speed = on_speed
         self.expected_size = expected_size
+        self.on_transfer = on_transfer
 
     def run(self) -> None:
         """Fetch url to dest. The data goes to dest.part first, so an interrupted download is never taken for the file.
@@ -84,6 +87,7 @@ class Download:
     def _fetch(self, part: Path) -> None:
         """One try. Carries on from what an earlier try left in the part file."""
         on_progress = self.on_progress
+        on_transfer = self.on_transfer
         on_speed = self.on_speed
         cancel = self.cancel
         expected = self.expected_size
@@ -93,6 +97,8 @@ class Download:
             if start == expected:
                 if on_progress is not None:
                     on_progress(100)
+                if on_transfer is not None:
+                    on_transfer(expected, expected)
                 return
             if start > expected:
                 part.unlink(missing_ok=True)
@@ -135,14 +141,21 @@ class Download:
             with open(part, mode) as out:
                 done = start
                 last = -1
+                last_transfer_done = -1
 
-                if start and total and on_progress is not None:
-                    last = min(100, done * 100 // total)
-                    on_progress(last)
+                if start:
+                    if total:
+                        last = min(100, done * 100 // total)
+                        if on_progress is not None:
+                            on_progress(last)
+                    if on_transfer is not None:
+                        on_transfer(done, total)
+                        last_transfer_done = done
 
                 # The speed counts only what arrives now, not what an earlier try left in the part file.
                 sample_time = time.monotonic()
                 sample_done = done
+                last_transfer_time = sample_time
 
                 while True:
                     if cancel is not None and cancel.is_set():
@@ -156,21 +169,34 @@ class Download:
                     out.write(chunk)
                     done += len(chunk)
 
+                    percent_changed = False
                     # Without a size from the server there is no progress, so the wizard shows "working".
-                    if total and on_progress is not None:
+                    if total:
                         percent = min(100, done * 100 // total)
 
                         if percent != last:
-                            on_progress(percent)
+                            percent_changed = True
                             last = percent
+                            if on_progress is not None:
+                                on_progress(percent)
 
                     now = time.monotonic()
+
+                    if on_transfer is not None and (
+                        percent_changed or now - last_transfer_time >= self.SPEED_INTERVAL_SEC
+                    ):
+                        on_transfer(done, total)
+                        last_transfer_done = done
+                        last_transfer_time = now
 
                     if on_speed is not None and now - sample_time >= self.SPEED_INTERVAL_SEC:
                         elapsed = max(now - sample_time, 0.001)
                         on_speed(int((done - sample_done) / elapsed))
                         sample_time = now
                         sample_done = done
+
+                if on_transfer is not None and done > 0 and done != last_transfer_done:
+                    on_transfer(done, total)
 
         # http.client.HTTPResponse.read(n) returns b"" on premature EOF without raising, so check the total.
         if total is not None and done < total:

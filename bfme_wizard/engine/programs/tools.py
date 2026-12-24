@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from ..context import Context
 from ..download import Download
-from ..events import Log, report_speed
+from ..events import Log, report_speed, report_transfer
 from ..paths import Paths
 from .base import Program, Step
 
@@ -47,7 +47,13 @@ class Tool(Program):
         emit = ctx.emit
         cancel = ctx.cancel
         emit(Log(f"Downloading {exe.name}."))
-        Download(url or self.url, exe, cancel=cancel, on_speed=report_speed(emit)).run()
+        Download(
+            url or self.url,
+            exe,
+            cancel=cancel,
+            on_speed=report_speed(emit),
+            on_transfer=report_transfer(emit),
+        ).run()
         exe.chmod(0o755)
 
 

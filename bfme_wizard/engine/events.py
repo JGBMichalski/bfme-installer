@@ -21,7 +21,9 @@ class Step:
 
 @dataclass(frozen=True)
 class Progress:
-    percent: int
+    percent: int | None
+    done_bytes: int | None = None
+    total_bytes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -93,3 +95,22 @@ def report_speed(emit: Emit) -> Callable[[int], None]:
         emit(Speed(bytes_per_second))
 
     return on_speed
+
+
+def report_progress(emit: Emit) -> Callable[[int], None]:
+    """A step's on_progress that reports each percentage as a Progress event."""
+
+    def on_progress(percent: int) -> None:
+        emit(Progress(percent))
+
+    return on_progress
+
+
+def report_transfer(emit: Emit) -> Callable[[int, int | None], None]:
+    """A download's on_transfer that reports transferred bytes and total size as a Progress event."""
+
+    def on_transfer(done_bytes: int, total_bytes: int | None) -> None:
+        percent = min(100, done_bytes * 100 // total_bytes) if total_bytes else None
+        emit(Progress(percent, done_bytes=done_bytes, total_bytes=total_bytes))
+
+    return on_transfer

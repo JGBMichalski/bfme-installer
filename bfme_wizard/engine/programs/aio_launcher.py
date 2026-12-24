@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from ..context import Context
 from ..download import Download
 from ..errors import JobCancelled, SetupError
-from ..events import Log, Warn, report_speed
+from ..events import Log, Warn, report_speed, report_transfer
 from ..paths import Paths
 from ..processes import track_process
 from ..proton import NO_WINE_SERVER
@@ -108,7 +108,13 @@ class AioLauncher(Program):
 
         if not setup.is_file():
             emit(Log(f"Downloading {setup.name}."))
-            Download(url or self.URL, setup, cancel=cancel, on_speed=report_speed(emit)).run()
+            Download(
+                url or self.URL,
+                setup,
+                cancel=cancel,
+                on_speed=report_speed(emit),
+                on_transfer=report_transfer(emit),
+            ).run()
 
         emit(Log("Installing the AIO Launcher. It may open for a moment; the setup closes it again."))
 

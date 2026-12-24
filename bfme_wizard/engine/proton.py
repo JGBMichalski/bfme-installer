@@ -13,7 +13,7 @@ from typing import IO
 from .config import DEFAULT_PROTONPATH, Config
 from .download import Download, Progress
 from .errors import JobCancelled, SetupError
-from .events import Emit, Log, report_speed
+from .events import Emit, Log, report_speed, report_transfer
 from .graphics import GraphicsCards
 from .paths import Paths
 from .processes import track_process
@@ -108,12 +108,22 @@ class Proton:
 
         tarball = self.paths.downloads / f"{DEFAULT_PROTONPATH}.tar.gz"
         on_speed = None
+        on_transfer = None
 
         if emit is not None:
             emit(Log(f"Downloading {tarball.name}."))
             on_speed = report_speed(emit)
+            if on_progress is not None:
+                on_transfer = report_transfer(emit)
 
-        Download(url or self.URL, tarball, on_progress, cancel, on_speed).run()
+        Download(
+            url or self.URL,
+            tarball,
+            None if on_transfer is not None else on_progress,
+            cancel,
+            on_speed,
+            on_transfer=on_transfer,
+        ).run()
         Download.verify_sha256(tarball, sha256 or self.SHA256, cancel=cancel, on_progress=on_progress)
 
         if cancel is not None and cancel.is_set():
