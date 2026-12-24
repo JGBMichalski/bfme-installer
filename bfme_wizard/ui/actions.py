@@ -3,6 +3,7 @@ and start the controller's work with a toast for how it went."""
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -14,6 +15,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
+from ..control.model import SetupModel
 from ..engine.paths import Paths
 from ..engine.programs import program
 from ..engine.storage import same_folder, validate_storage
@@ -30,6 +32,12 @@ class WindowActions:
     def __init__(self, window: WizardWindow) -> None:
         self.window = window
         self.controller = window.controller
+        self._copying_diagnostics = False
+        self._destroyed = False
+        self.window.connect("destroy", self._on_window_destroy)
+
+    def _on_window_destroy(self, *_args) -> None:
+        self._destroyed = True
 
     # Telling the player
 
@@ -52,9 +60,36 @@ class WindowActions:
     # Files and folders
 
     def copy_diagnostics(self) -> None:
+        if self._copying_diagnostics:
+            return
+
+        self._copying_diagnostics = True
         paths = Paths.of()
-        report = Diagnostics(paths.logs, paths=paths).report(self.window.updater.local or "dev", self.controller.model)
-        self.copy(report, "Diagnostics copied. Check it before you share it.")
+        version = self.window.updater.local or "dev"
+        snapshot = SetupModel()
+        snapshot.status = self.controller.model.status
+        snapshot.checks = dict(self.controller.model.checks)
+        snapshot.fixes = dict(self.controller.model.fixes)
+
+        def finish(report: str | None, failed: bool) -> bool:
+            self._copying_diagnostics = False
+            if self._destroyed:
+                return False
+            if failed or report is None:
+                self.toast("Could not build diagnostics report.")
+            else:
+                self.copy(report, "Diagnostics copied (home folder redacted). Check it before you share it.")
+            return False
+
+        def work() -> None:
+            try:
+                report = Diagnostics(paths.logs, paths=paths).report(version, snapshot)
+            except Exception:
+                GLib.idle_add(finish, None, True)
+                return
+            GLib.idle_add(finish, report, False)
+
+        threading.Thread(target=work, daemon=True).start()
 
     def open_logs(self) -> None:
         logs = Paths.of().logs

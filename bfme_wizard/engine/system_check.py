@@ -29,7 +29,7 @@ class SystemCheck:
         [
             "The 32-bit parts of the Flatpak runtime are not installed, so the games and apps cannot start.",
             "Easiest fix: run the installer again (it also picks the 32-bit driver that matches your graphics card):",
-            "  curl -fLO <repository address>/install-flatpak.sh && bash install-flatpak.sh",
+            "  curl -fLO https://github.com/JGBMichalski/bfme-installer/releases/latest/download/install-flatpak.sh && bash install-flatpak.sh",
             "Or by hand, then start the app again:",
             f"  flatpak install flathub org.freedesktop.Platform.Compat.i386//{FLATPAK_RUNTIME_VERSION} "
             f"org.freedesktop.Platform.GL32.default//{FLATPAK_RUNTIME_VERSION}",

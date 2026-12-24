@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from bfme_wizard.engine import jobs as engine_jobs
 from bfme_wizard.engine import system_check as doctor
 from bfme_wizard.engine.download import Download
 from bfme_wizard.engine.errors import SetupError
@@ -122,6 +123,7 @@ class World:
         monkeypatch.setattr(AioLauncher, "POLL_SEC", 0.05)
         monkeypatch.setattr(AgeOfTheRing, "WATCH_SEC", 0.05)
         monkeypatch.setattr(Download, "SPEED_INTERVAL_SEC", 0)
+        monkeypatch.setattr(engine_jobs, "free_gb", lambda *_args, **_kwargs: 100)
 
     def make_prefix(self):
         for folder in ("windows", "users/steamuser"):
@@ -205,6 +207,7 @@ def status_lines(**changed):
         gpu=changed.get("gpu", "auto"),
         graphics=changed.get("graphics", "vulkan"),
         graphics_cards=0,  # the test's lspci finds no card
+        storage_free_gb=100,
     )
     return [report]
 
@@ -941,6 +944,7 @@ def test_disconnected_and_empty_mount_point_keep_shortcuts_and_block_jobs(world,
     found = [e for e in events if isinstance(e, SetupStatus)][-1]
     assert found.storage_available is False
     assert found.storage_path == str(ext)
+    assert found.storage_free_gb is None
     assert found.complete is False
     assert jobs.ready_to_open("aotr") is False
 
@@ -991,3 +995,31 @@ def test_stop_session_without_wineserver_warns_and_fails(world):
 
     assert code == jobs.FAILED
     assert lines(events) == [NO_WINE_SERVER, f"@bfme ERROR - {NO_WINE_SERVER_MSG}"]
+
+
+def test_status_computes_storage_free_gb_for_default_and_custom_storage(tmp_path, monkeypatch):
+    from collections import namedtuple
+
+    from bfme_wizard.engine import storage
+
+    Usage = namedtuple("Usage", "total used free")
+    monkeypatch.setattr(storage.shutil, "disk_usage", lambda _p: Usage(0, 0, 77 * 1024**3))
+    executable(tmp_path / "bin" / "lspci", "#!/bin/sh\n")
+    env = {"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "BFME_HOME": str(tmp_path / "data")}
+
+    events = []
+    assert Engine(env).status(events.append) == Engine.OK
+    found = last_status(events)
+    assert found.storage_free_gb == 77
+
+    ext = tmp_path / "ext"
+    ext.mkdir()
+    monkeypatch.setattr(storage.shutil, "disk_usage", lambda _p: Usage(0, 0, 250 * 1024**3))
+    events_custom = []
+    assert Engine({**env, "BFME_STORAGE_DIR": str(ext)}).status(events_custom.append) == Engine.OK
+    assert last_status(events_custom).storage_free_gb == 250
+
+    missing = tmp_path / "unplugged"
+    events_missing = []
+    assert Engine({**env, "BFME_STORAGE_DIR": str(missing)}).status(events_missing.append) == Engine.OK
+    assert last_status(events_missing).storage_free_gb is None

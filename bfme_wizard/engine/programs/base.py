@@ -102,6 +102,10 @@ class Program(ABC):
     def logs(self, paths: Paths) -> RunLogs:
         return RunLogs(paths.logs, self.key)
 
+    def open_env(self, ctx: Context) -> dict[str, str]:
+        """Default environment variables added when opening this program (overridden by the environment and config)."""
+        return {}
+
     def open(self, ctx: Context) -> int:
         """Run the program from its own folder and wait until it ends. Its output goes to a log of its own. Returns its
         exit status."""
@@ -111,7 +115,7 @@ class Program(ABC):
         ctx.emit(Log(f"Starting {self.name}. Log: {log}"))
 
         with open(log, "w", encoding="utf-8") as out:
-            code = ctx.proton.run([str(exe)], inprefix=True, output=out, cwd=exe.parent)
+            code = ctx.proton.run([str(exe)], inprefix=True, output=out, cwd=exe.parent, default_env=self.open_env(ctx))
 
         logs.remove_old()
 

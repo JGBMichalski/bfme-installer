@@ -34,6 +34,7 @@ class Arena(Program):
     SERVER_HOST = "https://bfmeladder.com"
     BRANCH = "main"
     HASH_TIMEOUT_SEC = 10
+    DEFAULT_WINEDEBUG = "err+all,fixme+all,+loaddll"
 
     def exe(self, paths: Paths) -> Path:
         return paths.roaming / "BFME Competetive Arena/BfmeFoundationProject_OnlineArena.exe"
@@ -47,6 +48,10 @@ class Arena(Program):
 
     def prepare_to_open(self, ctx: Context) -> None:
         self.update(ctx)
+
+    def open_env(self, ctx: Context) -> dict[str, str]:
+        """Enable Wine error, unimplemented-call, and DLL-load tracing for Arena runs unless overridden."""
+        return {"WINEDEBUG": self.DEFAULT_WINEDEBUG}
 
     def remote_hash(self, server_host: str | None = None) -> str:
         """The MD5 of the newest Arena, or "" when the server cannot be asked."""

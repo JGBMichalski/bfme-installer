@@ -77,7 +77,7 @@ GL32 = "i386-linux-gnu/GL/default/"
 MISSING_32BIT_HELP = [
     "         The 32-bit parts of the Flatpak runtime are not installed, so the games and apps cannot start.",
     "         Easiest fix: run the installer again (it also picks the 32-bit driver that matches your graphics card):",
-    "           curl -fLO <repository address>/install-flatpak.sh && bash install-flatpak.sh",
+    "           curl -fLO https://github.com/JGBMichalski/bfme-installer/releases/latest/download/install-flatpak.sh && bash install-flatpak.sh",
     "         Or by hand, then start the app again:",
     "           flatpak install flathub org.freedesktop.Platform.Compat.i386//25.08 org.freedesktop.Platform.GL32.default//25.08",
     "         With an NVIDIA graphics card also install the matching 32-bit driver. Find its name with:",

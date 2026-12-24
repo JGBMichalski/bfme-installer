@@ -225,9 +225,14 @@ class Proton:
 
         return "; ".join(settings)
 
-    def env(self, inprefix: bool) -> dict[str, str]:
+    def env(self, inprefix: bool, default_env: dict[str, str] | None = None) -> dict[str, str]:
         """The environment umu runs a program with."""
         env = self._environ()
+
+        if default_env:
+            for key, value in default_env.items():
+                env.setdefault(key, value)
+
         env["WINEPREFIX"] = str(self.paths.prefix)
         env["DXVK_STATE_CACHE_PATH"] = str(self.paths.base / "dxvk-cache")
         env.update(self.gpu_env())
@@ -274,12 +279,17 @@ class Proton:
         return found
 
     def start(
-        self, args: list[str], inprefix: bool, output: IO | None = None, cwd: Path | None = None
+        self,
+        args: list[str],
+        inprefix: bool,
+        output: IO | None = None,
+        cwd: Path | None = None,
+        default_env: dict[str, str] | None = None,
     ) -> subprocess.Popen:
         """Start a program in the game environment, in folder `cwd` if given. Its output goes to `output` (a log file),
         else nowhere."""
         (self.paths.base / "dxvk-cache").mkdir(parents=True, exist_ok=True)
-        env = self.env(inprefix)
+        env = self.env(inprefix, default_env=default_env)
         sink = output if output is not None else subprocess.DEVNULL
 
         return subprocess.Popen(
@@ -293,12 +303,13 @@ class Proton:
         output: IO | None = None,
         cwd: Path | None = None,
         cancel: threading.Event | None = None,
+        default_env: dict[str, str] | None = None,
     ) -> int:
         """Run a program in the game environment and wait for it. Returns its exit status."""
         if cancel is not None and cancel.is_set():
             raise JobCancelled()
 
-        process = self.start(args, inprefix, output, cwd)
+        process = self.start(args, inprefix, output, cwd, default_env=default_env)
 
         if cancel is None:
             return process.wait()

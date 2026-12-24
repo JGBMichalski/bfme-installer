@@ -51,12 +51,13 @@ class Updater:
         self.on_change = on_change
         self.latest_url = latest_url
         self.local = local if local is not None else (self.installed_version(app_id) if app_id else None)
-        self._bus_factory = bus_factory or (lambda: Gio.bus_get_sync(Gio.BusType.SESSION, None))
+        self._bus_factory = bus_factory
         self.state = "idle"
         self.remote: str | None = None
         self.progress: int | None = None
         self.error = ""
         self._subscription: tuple[Gio.DBusConnection, int] | None = None
+        self._monitor: str = ""
 
     @classmethod
     def from_environment(cls, on_change: Callable[[], None]) -> Updater:
@@ -123,19 +124,43 @@ class Updater:
         if self.state not in ("available", "empty", "failed"):
             return
         self.progress, self.error = None, ""
+        self._set("updating")
+        if self._bus_factory is not None:
+            try:
+                bus = self._bus_factory()
+            except GLib.Error as error:
+                self._fail(error.message)
+                return
+            self._create_monitor(bus)
+            return
+
+        Gio.bus_get(Gio.BusType.SESSION, None, self._bus_ready)
+
+    def _bus_ready(self, _source, result: Gio.AsyncResult) -> None:
         try:
-            bus = self._bus_factory()
-            reply = bus.call_sync(
-                PORTAL,
-                PORTAL_PATH,
-                PORTAL,
-                "CreateUpdateMonitor",
-                GLib.Variant("(a{sv})", ({},)),
-                GLib.VariantType("(o)"),
-                Gio.DBusCallFlags.NONE,
-                10000,
-                None,
-            )
+            bus = Gio.bus_get_finish(result)
+        except GLib.Error as error:
+            self._fail(error.message)
+            return
+        self._create_monitor(bus)
+
+    def _create_monitor(self, bus: Gio.DBusConnection) -> None:
+        bus.call(
+            PORTAL,
+            PORTAL_PATH,
+            PORTAL,
+            "CreateUpdateMonitor",
+            GLib.Variant("(a{sv})", ({},)),
+            GLib.VariantType("(o)"),
+            Gio.DBusCallFlags.NONE,
+            10000,
+            None,
+            self._monitor_created,
+        )
+
+    def _monitor_created(self, bus: Gio.DBusConnection, result: Gio.AsyncResult) -> None:
+        try:
+            reply = bus.call_finish(result)
             handle = reply.unpack()[0]
         except GLib.Error as error:
             self._fail(error.message)
@@ -153,7 +178,6 @@ class Updater:
             ),
         )
         self._monitor = handle
-        self._set("updating")
         bus.call(
             PORTAL,
             handle,

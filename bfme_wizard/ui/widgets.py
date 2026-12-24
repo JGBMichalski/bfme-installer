@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from functools import cache
-from pathlib import Path
 
 import gi
 
@@ -11,9 +10,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
-from ..engine.paths import Paths
 from ..engine.programs import Program
-from ..engine.storage import free_gb
 
 
 def first_icon(*names: str) -> str:
@@ -76,14 +73,12 @@ def clear(box: Gtk.Box) -> None:
         child = nxt
 
 
-def storage_subtitle(path: str, available: bool = True) -> str:
+def storage_subtitle(path: str, available: bool = True, free_space_gb: int | None = None) -> str:
     """Short description of the game environment location and its free space."""
     if not available:
         return f"{path} (not connected)" if path else "Not connected"
 
     if path:
-        space = free_gb(Path(path))
-        return f"{path} · {space} GB free" if space is not None else path
+        return f"{path} · {free_space_gb} GB free" if free_space_gb is not None else path
 
-    space = free_gb(Paths.of().base, must_exist=False)
-    return f"Default · {space} GB free" if space is not None else "Default"
+    return f"Default · {free_space_gb} GB free" if free_space_gb is not None else "Default"

@@ -22,7 +22,7 @@ from .menu_shortcuts import MenuShortcuts
 from .paths import Paths
 from .programs import EVERY_PROGRAM, program
 from .proton import NO_WINE_SERVER, Proton
-from .storage import is_portal_path, same_folder, validate_storage
+from .storage import free_gb, is_portal_path, same_folder, validate_storage
 from .system_check import SystemCheck
 
 OK = 0
@@ -108,6 +108,14 @@ class Job(Context, ABC):
                 if game.installed(self.paths):
                     games.add(game.key)
 
+        storage_free = None
+
+        if available:
+            if self.paths.has_custom_storage:
+                storage_free = free_gb(self.paths.storage)
+            else:
+                storage_free = free_gb(self.paths.base, must_exist=False)
+
         return SetupStatus(
             prefix_ready=ready,
             programs=frozenset(programs),
@@ -119,6 +127,7 @@ class Job(Context, ABC):
             graphics_cards=self.cards.count,
             storage_path=str(self.paths.storage) if self.paths.has_custom_storage else "",
             storage_available=available,
+            storage_free_gb=storage_free,
         )
 
     def report_status(self) -> None:
