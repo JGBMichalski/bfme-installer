@@ -190,3 +190,34 @@ def test_the_buttons_ask_for_their_own_tool(gtk):
 def test_a_running_tool_cannot_be_opened_again(gtk):
     rows = make_page(status("workshop"), apps={"workshop": "running"})[2][3:]
     assert not buttons(rows[0], gtk)[0].get_sensitive()
+
+
+def test_a_tool_shows_quick_exit_and_error_notes_in_its_row(gtk):
+    c, page, _rows, _asked = make_page(status("workshop", "mission-control"))
+    c.apps.state["workshop"] = "quick"
+    c.apps.state["mission-control"] = "error"
+    c.apps.errors["mission-control"] = "Another setup is already running."
+    page.refresh()
+    tool_rows = rows_of(page)[3:]
+    assert "Closed after a few seconds" in tool_rows[0].get_subtitle()
+    assert tool_rows[1].get_subtitle() == "Another setup is already running."
+    # Both tools can still be opened again.
+    assert buttons(tool_rows[0], gtk)[0].get_sensitive()
+    assert buttons(tool_rows[1], gtk)[0].get_sensitive()
+
+
+def test_a_tool_error_still_shows_while_another_program_is_running(gtk):
+    c, page, _rows, _asked = make_page(status("aio-launcher", "workshop"), apps={"aio-launcher": "running"})
+    c.apps.state["workshop"] = "error"
+    c.apps.errors["workshop"] = "umu-run was not found."
+    page.refresh()
+    workshop_row = rows_of(page)[3]
+    assert workshop_row.get_subtitle() == "umu-run was not found. Close the AIO Launcher to remove it."
+
+
+def test_updating_arena_updates_its_programs_row_subtitle(gtk):
+    c, page, _rows, _asked = make_page(ALL, apps={"arena": "running"})
+    c.apps.updating["arena"] = True
+    c.apps.speed["arena"] = 2_500_000
+    page.refresh()
+    assert rows_of(page)[1].get_subtitle() == "Updating... · 2.5 MB/s"

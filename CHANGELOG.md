@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Choosing the dedicated or integrated graphics card now works properly on computers without an NVIDIA card (such as Intel or AMD integrated graphics paired with an AMD dedicated card), and Vulkan detection now checks the graphics card you chose.
+- Opening a program now shows setup errors on its card and tool row, displays download status while the Arena updates on launch, avoids false quick-exit warnings after normal play sessions, and returns the program's exit status from menu shortcuts.
 
 ## [3.2.0]
 

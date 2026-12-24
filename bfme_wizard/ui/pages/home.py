@@ -10,6 +10,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Gtk  # noqa: E402
 
+from ...control.apps import LAUNCH_ERROR_FALLBACK, QUICK_EXIT_NOTE
 from ...control.controller import Controller
 from ...engine.programs import PROGRAMS, Program
 from ..widgets import clear, pill, program_icon
@@ -19,7 +20,6 @@ NOTHING_INSTALLED = "Nothing is installed. Use the download button at the top to
 CARD_ICON_SIZE = 64
 # The window floats its icon buttons in the top right corner of the page: 6 pixels from the top, and 34 high.
 CORNER_CLEARANCE = 46
-QUICK_EXIT_NOTE = "Closed after a few seconds. If it didn't open, see Settings."
 
 
 class HomePage:
@@ -72,7 +72,8 @@ class HomePage:
 
     def _card(self, info: Program) -> Gtk.Widget:
         name = info.key
-        state = self.controller.apps.state[name]
+        apps = self.controller.apps
+        state = apps.state[name]
         inner = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL,
             spacing=10,
@@ -95,7 +96,7 @@ class HomePage:
         if state == "running":
             running = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER, margin_top=4, margin_bottom=4)
             running.append(Gtk.Spinner(spinning=True))
-            running.append(Gtk.Label(label="Running"))
+            running.append(Gtk.Label(label=apps.running_label(name)))
             inner.append(running)
         else:
             inner.append(pill("Open", lambda n=name: self.controller.open_app(n)))
@@ -106,6 +107,16 @@ class HomePage:
                     wrap=True,
                     justify=Gtk.Justification.CENTER,
                     css_classes=["caption", "warning"],
+                    max_width_chars=26,
+                )
+            )
+        elif state == "error":
+            inner.append(
+                Gtk.Label(
+                    label=apps.errors[name] or LAUNCH_ERROR_FALLBACK,
+                    wrap=True,
+                    justify=Gtk.Justification.CENTER,
+                    css_classes=["caption", "error"],
                     max_width_chars=26,
                 )
             )

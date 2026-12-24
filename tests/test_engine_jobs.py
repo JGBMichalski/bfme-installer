@@ -753,6 +753,18 @@ def test_the_lock_is_free_while_the_program_runs(world, monkeypatch):
     assert held == [True]
 
 
+def test_opening_a_program_returns_its_exit_code(world):
+    world.make_prefix()
+    AOTR.exe(world.paths).parent.mkdir(parents=True)
+    AOTR.exe(world.paths).write_text("x")
+    executable(world.tmp / "bin" / "umu-run", "#!/bin/sh\nexit 42\n")
+
+    code, events = world.engine(jobs.open_program, "aotr")
+
+    assert code == 42
+    assert events[-1].text.startswith("Starting Age of the Ring. Log: ")
+
+
 def test_changing_a_setting_reports_where_things_stand(world):
     world.make_prefix()
 

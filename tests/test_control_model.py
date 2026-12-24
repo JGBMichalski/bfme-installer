@@ -640,12 +640,124 @@ def test_both_apps_can_run_at_once_and_each_only_once():
     assert sorted(opened) == ["aio-launcher", "arena"]
 
 
-def test_a_program_that_cannot_start_counts_as_closed_quickly():
-    # The job fails before the program runs: it is not installed, say.
-    apps = AppLauncher(opener(code=1), lambda: None, quick_seconds=0)
+def test_a_long_run_with_nonzero_wine_exit_code_is_not_reported_as_quick():
+    # Wine/.NET apps can return a non-zero exit code on normal close after a long play session.
+    apps = AppLauncher(opener(0.3, code=1), lambda: None, quick_seconds=0.1)
     apps.start("aio-launcher")
     wait_for(5000, lambda: apps.state["aio-launcher"] != "running")
-    assert apps.state["aio-launcher"] == "quick"
+    assert apps.state["aio-launcher"] == "idle"
+    assert apps.errors["aio-launcher"] is None
+
+
+def test_a_program_that_fails_with_setup_error_records_the_error_message():
+    # OpenJob emits Error before launching (e.g. another setup running, failed checksum, missing umu-run).
+    seen = []
+
+    def fail_open(program, emit, cancel):
+        emit(Log("ERROR: Another setup is already running."))
+        emit(Error(None, "Another setup is already running."))
+        return 1
+
+    apps = AppLauncher(fail_open, lambda: None, quick_seconds=0, on_event=seen.append)
+    apps.start("arena")
+    wait_for(5000, lambda: apps.state["arena"] != "running")
+    assert apps.state["arena"] == "error"
+    assert apps.errors["arena"] == "Another setup is already running."
+    assert Log("ERROR: Another setup is already running.") in seen
+
+
+def test_an_exception_from_open_program_records_an_error_and_logs_it():
+    seen = []
+
+    def boom(program, emit, cancel):
+        raise RuntimeError("boom")
+
+    apps = AppLauncher(boom, lambda: None, quick_seconds=15, on_event=seen.append)
+    apps.start("arena")
+    wait_for(5000, lambda: apps.state["arena"] != "running")
+    assert apps.state["arena"] == "error"
+    assert apps.errors["arena"] == "boom"
+    assert Log("ERROR: boom") in seen
+
+
+def test_arena_update_events_show_updating_and_speed_then_switch_to_running():
+    import threading
+
+    proceed_to_start = threading.Event()
+    finish = threading.Event()
+    snapshots = []
+
+    def update_then_run(program, emit, cancel):
+        emit(Log("A new Arena version is available."))
+        emit(Log("Downloading OnlineArena.exe."))
+        emit(Speed(3_200_000))
+        proceed_to_start.wait(5)
+        emit(Log("Starting the Arena. Log: /tmp/arena.log"))
+        finish.wait(5)
+        return 0
+
+    apps = AppLauncher(
+        update_then_run,
+        lambda: snapshots.append((apps.state["arena"], apps.updating["arena"], apps.running_label("arena"))),
+        quick_seconds=0,
+    )
+    apps.start("arena")
+    wait_for(5000, lambda: apps.running_label("arena") == "Updating... · 3.2 MB/s")
+    assert apps.state["arena"] == "running"
+    assert apps.updating["arena"] is True
+
+    proceed_to_start.set()
+    wait_for(5000, lambda: not apps.updating["arena"])
+    assert apps.running_label("arena") == "Running"
+    assert apps.speed["arena"] is None
+
+    finish.set()
+    wait_for(5000, lambda: apps.state["arena"] != "running")
+    assert apps.state["arena"] == "idle"
+    assert any(label == "Updating..." for _s, _u, label in snapshots)
+    assert any(label == "Updating... · 3.2 MB/s" for _s, _u, label in snapshots)
+
+
+def test_a_quick_crash_after_a_slow_update_is_still_detected_as_quick():
+    # Update took 20s, then the program crashed 1s after Starting: elapsed counts from Starting.
+    times = iter([0.0, 20.0, 21.0])
+
+    def update_then_crash(program, emit, cancel):
+        emit(Log("Downloading OnlineArena.exe."))
+        emit(Log("Starting the Arena. Log: /tmp/arena.log"))
+        return 1
+
+    apps = AppLauncher(update_then_crash, lambda: None, quick_seconds=15, clock=lambda: next(times))
+    apps.start("arena")
+    wait_for(5000, lambda: apps.state["arena"] != "running")
+    assert apps.state["arena"] == "quick"
+
+
+def test_reopening_clears_a_previous_error():
+    import threading
+
+    release = threading.Event()
+    calls = 0
+
+    def flaky_open(program, emit, cancel):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            emit(Error(None, "First try failed."))
+            return 1
+        release.wait(5)
+        return 0
+
+    apps = AppLauncher(flaky_open, lambda: None, quick_seconds=0)
+    apps.start("workshop")
+    wait_for(5000, lambda: apps.state["workshop"] == "error")
+    assert apps.errors["workshop"] == "First try failed."
+
+    apps.start("workshop")
+    assert apps.state["workshop"] == "running"
+    assert apps.errors["workshop"] is None
+    release.set()
+    wait_for(5000, lambda: apps.state["workshop"] == "idle")
 
 
 def test_unknown_names_are_ignored():

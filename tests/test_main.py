@@ -71,6 +71,16 @@ def test_the_program_opens_even_when_the_shortcuts_cannot_be_synced():
     assert open_program.call_args.args[0] == "arena"
 
 
+def test_a_shortcut_returns_the_programs_nonzero_exit_code():
+    with (
+        mock.patch("bfme_wizard.__main__.Engine.ready_to_open", return_value=True),
+        mock.patch("bfme_wizard.__main__.Engine.sync_shortcuts", return_value=0),
+        mock.patch("bfme_wizard.__main__.Engine.open_program", return_value=42),
+        mock.patch("sys.argv", ["bfme-installer", "--open", "arena"]),
+    ):
+        assert main() == 42
+
+
 def test_a_2x_shortcut_is_replaced_the_first_time_it_is_used(tmp_path, monkeypatch):
     # 2.x named the AIO Launcher's shortcut <app id>.Launcher.desktop and passed --open launcher.
     from bfme_wizard.engine.paths import Paths
