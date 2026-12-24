@@ -86,7 +86,7 @@ class WizardWindow(Adw.ApplicationWindow):
         self.start = StartPage(self.controller, self.actions)
         self.running = RunningPage(self.controller)
         self.problem = ProblemPage(self.controller, self.actions)
-        self.home = HomePage(self.controller, lambda: self.updater.local or "dev")
+        self.home = HomePage(self.controller, lambda: self.updater.local or "dev", self.actions)
 
         for name, view in (
             ("checking", self.checking.view),

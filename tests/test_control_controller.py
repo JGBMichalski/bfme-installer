@@ -694,3 +694,96 @@ def test_opening_a_program_forwards_logs_and_warnings_and_surfaces_setup_errors(
     assert fake.c.model.error is None  # setup model error stays untouched
     assert "WARNING: Could not check for Arena updates." in fake.c.model.log_text()
     assert "ERROR: Arena download failed its checksum check." in fake.c.model.log_text()
+
+
+# Stopping running programs
+
+
+def test_stop_running_programs_works_while_a_program_is_running_and_guards_double_click(fake):
+    import threading
+
+    from bfme_wizard.engine.events import Done, Log
+    from tests.helpers import wait_for
+
+    fake.started()
+    fake.c.apps.state["aio-launcher"] = "running"
+
+    started = threading.Event()
+    release = threading.Event()
+    orig_stop = fake.jobs.stop_session
+
+    def slow_stop(emit, cancel=None):
+        started.set()
+        release.wait(timeout=5)
+        emit(Log("Stopped all running programs."))
+        emit(Done())
+        fake.jobs.calls.append("stop_session")
+        return 0
+
+    fake.jobs.stop_session = slow_stop
+    results = []
+
+    assert fake.c.stop_running_programs(results.append) is True
+    assert fake.c.stopping_programs is True
+    assert fake.c.blocked_reason() is not None
+    # A second click while already stopping is ignored.
+    assert fake.c.stop_running_programs(results.append) is False
+
+    assert started.wait(timeout=5)
+    release.set()
+    wait_for(5000, lambda: not fake.c.stopping_programs and bool(results))
+
+    fake.jobs.stop_session = orig_stop
+    assert results == [True]
+    assert fake.c.last_stop_error is None
+    assert "stop_session" in fake.calls()
+    assert "Stopped all running programs." in fake.c.model.log_text()
+
+
+def test_stop_running_programs_works_when_no_tracked_program_is_running(fake):
+    from tests.helpers import wait_for
+
+    fake.started()
+    assert not fake.c.apps.any_running
+    results = []
+
+    assert fake.c.stop_running_programs(results.append) is True
+    wait_for(5000, lambda: not fake.c.stopping_programs and bool(results))
+
+    assert results == [True]
+    assert "stop_session" in fake.calls()
+
+
+def test_stop_running_programs_is_refused_while_setup_removing_or_runner_busy(fake):
+    fake.started()
+    before = list(fake.calls())
+
+    fake.c.model.state = "running"
+    assert fake.c.stop_running_programs(lambda ok: None) is False
+
+    fake.c.model.state = "removing"
+    assert fake.c.stop_running_programs(lambda ok: None) is False
+
+    fake.c.model.state = "done"
+    assert fake.c.run_checks() is True
+    assert fake.c.stop_running_programs(lambda ok: None) is False
+    fake.run_until("done", lambda: None)
+
+    assert "stop_session" not in fake.calls()[len(before) :]
+
+
+def test_stop_running_programs_failure_reports_false_and_preserves_setup_error(fake):
+    from bfme_wizard.engine.proton import NO_WINE_SERVER
+    from tests.helpers import wait_for
+
+    fake.started()
+    fake.flag("stop-session-fails")
+    results = []
+
+    assert fake.c.stop_running_programs(results.append) is True
+    wait_for(5000, lambda: not fake.c.stopping_programs and bool(results))
+
+    assert results == [False]
+    assert fake.c.last_stop_error == NO_WINE_SERVER
+    assert fake.c.model.error is None
+    assert f"WARNING: {NO_WINE_SERVER}" in fake.c.model.log_text()

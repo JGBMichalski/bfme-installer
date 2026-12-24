@@ -72,9 +72,12 @@ class SettingsPage:
         key = (
             tuple(m.check_rows),
             c.checking,
+            c.stopping_programs,
             m.state,
+            m.environment_ready,
             tuple(c.apps.state.values()),
             c.blocked_reason(),
+            c.stop_blocked_reason(),
             m.graphics,
             m.known.gpu,
             m.known.fps_counter,
@@ -334,6 +337,31 @@ class SettingsPage:
             row.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
             row.connect("activated", lambda *_, a=action: a())
             group.add(row)
+        stop_reason = self.controller.stop_blocked_reason()
+        if stop_reason is None and not self.controller.model.known.storage_available:
+            stop_reason = "Connect the drive to stop running programs."
+        elif stop_reason is None and not self.controller.model.environment_ready:
+            stop_reason = "Set up the game environment first."
+        can_stop = stop_reason is None
+        stop_row = Adw.ActionRow(
+            title="Stop running programs",
+            subtitle=GLib.markup_escape_text(
+                "Stopping running programs..."
+                if self.controller.stopping_programs
+                else (stop_reason or "Force-closes hung games and programs running in the game environment.")
+            ),
+            subtitle_lines=2,
+            activatable=can_stop,
+            sensitive=can_stop,
+        )
+        if self.controller.stopping_programs:
+            stop_row.add_suffix(Gtk.Spinner(spinning=True, valign=Gtk.Align.CENTER))
+        else:
+            stop_row.add_suffix(
+                Gtk.Image.new_from_icon_name(first_icon("process-stop-symbolic", "media-playback-stop-symbolic"))
+            )
+        stop_row.connect("activated", lambda *_: self.actions.confirm_stop_programs())
+        group.add(stop_row)
         reason = self.controller.blocked_reason()
         if reason is None and not self.controller.model.known.storage_available:
             reason = "Connect the drive to reset the game environment."

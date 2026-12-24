@@ -850,3 +850,49 @@ def test_installing_aotr_from_file_on_programs_page_sets_zip_and_starts_install(
     assert win.nav.get_visible_page() is win.root_page
     assert win.model.aotr_zip == picked
     assert asked == [["aotr"]]
+
+
+# Stop running programs
+
+
+def test_stop_running_programs_confirmation_dialog_and_action(win, dialogs, toasts, gtk):
+    from gi.repository import Adw
+
+    win.controller.apps.state["aio-launcher"] = "running"
+    win.render()
+
+    stop_button = next(b for b in buttons(win.home.content, gtk) if b.get_label() == "Stop")
+    stop_button.emit("clicked")
+
+    dialog = dialogs[-1]
+    assert dialog.get_heading() == "Stop running programs?"
+    assert "Wine session" in dialog.get_body()
+    assert "game environment" in dialog.get_body()
+    assert dialog.get_response_label("yes") == "Stop all"
+    assert dialog.get_response_appearance("yes") == Adw.ResponseAppearance.DESTRUCTIVE
+    assert (dialog.get_default_response(), dialog.get_close_response()) == ("cancel", "cancel")
+
+    called = []
+    win.controller.stop_running_programs = lambda on_done=None: (
+        called.append(True) or (on_done(True) if on_done else None) or True
+    )
+    dialog.emit("response", "cancel")
+    assert called == []
+
+    shown = toasts(win)
+    dialog.emit("response", "yes")
+    assert called == [True]
+    assert shown == ["Stopped all running programs."]
+
+
+def test_stop_running_programs_failure_shows_error_toast(make_window, fake, toasts):
+    from bfme_wizard.engine.proton import NO_WINE_SERVER
+
+    fake.flag("prefix", "aio-launcher", "stop-session-fails")
+    win = make_window(fake, state="done")
+    shown = toasts(win)
+
+    win.actions.stop_running_programs()
+    wait_for(5000, lambda: not win.controller.stopping_programs and bool(shown))
+
+    assert shown == [NO_WINE_SERVER]

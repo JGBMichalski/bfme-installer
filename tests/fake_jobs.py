@@ -12,6 +12,7 @@ What is installed lives in flag files in `dir`; every job that runs is added to 
   shortcuts-fails         `sync_shortcuts` fails (the permission is gone, say)
   remove-fails            `remove` fails and deletes nothing
   reset-fails             `reset` fails and deletes nothing
+  stop-session-fails      `stop_session` fails with NO_WINE_SERVER
   two-cards               the computer has two graphics cards
 """
 
@@ -31,7 +32,9 @@ from bfme_wizard.engine.events import (
     Log,
     Progress,
     Step,
+    Warn,
 )
+from bfme_wizard.engine.proton import NO_WINE_SERVER
 from tests.helpers import status
 
 PROGRAMS = ("aio-launcher", "arena", "aotr")
@@ -284,6 +287,17 @@ class FakeJobs:
         time.sleep(0.3)
         self.unflag("prefix", "bfme2", *PROGRAMS)
         emit(Log("Prefix deleted."))
+        return 0
+
+    def stop_session(self, emit, cancel=None):
+        self.calls.append("stop_session")
+
+        if self.has("stop-session-fails"):
+            emit(Warn(NO_WINE_SERVER))
+            return self.fail(emit, None, NO_WINE_SERVER)
+
+        emit(Log("Stopped all running programs."))
+        emit(Done())
         return 0
 
     def open_program(self, program, emit, cancel=None):

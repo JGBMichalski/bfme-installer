@@ -14,14 +14,14 @@ from pathlib import Path
 from .config import ConfigError, ConfigFile
 from .context import Context
 from .errors import JobCancelled, SetupError
-from .events import Cancelled, Done, Emit, Error, Fix, Log, Progress, SetupStatus, Step
+from .events import Cancelled, Done, Emit, Error, Fix, Log, Progress, SetupStatus, Step, Warn
 from .game_environment import GameEnvironment
 from .games import GAMES
 from .lock import SetupLock
 from .menu_shortcuts import MenuShortcuts
 from .paths import Paths
 from .programs import EVERY_PROGRAM, program
-from .proton import Proton
+from .proton import NO_WINE_SERVER, Proton
 from .storage import is_portal_path, same_folder, validate_storage
 from .system_check import SystemCheck
 
@@ -392,6 +392,20 @@ class ResetJob(Job):
             MenuShortcuts(self.paths, self.environ).sync(self.emit)
 
 
+class StopSessionJob(Job):
+    """End every program running in the game environment's Wine session."""
+
+    def body(self) -> None:
+        self.ensure_storage(probe=False)
+
+        if not Proton(self.paths, self.config, environ=self.environ).end_session():
+            self.emit(Warn(NO_WINE_SERVER))
+            raise SetupError(NO_WINE_SERVER)
+
+        self.emit(Log("Stopped all running programs."))
+        self.emit(Done())
+
+
 class OpenJob(Job):
     """Open a program and wait until it ends. What it needs first is done before: the AIO Launcher is installed if it is
     missing, and the Arena updated. The lock is held only while the game environment is got ready, not while the program
@@ -460,6 +474,9 @@ class Engine:
 
     def reset(self, emit: Emit, cancel: threading.Event | None = None) -> int:
         return ResetJob(emit, cancel, self.environ).run()
+
+    def stop_session(self, emit: Emit, cancel: threading.Event | None = None) -> int:
+        return StopSessionJob(emit, cancel, self.environ).run()
 
     def open_program(self, key: str, emit: Emit, cancel: threading.Event | None = None) -> int:
         return OpenJob(key, emit, cancel, self.environ).run()

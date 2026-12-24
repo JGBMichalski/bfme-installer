@@ -199,6 +199,32 @@ class WindowActions:
         if not self.controller.remove(key, done):
             self.not_now()
 
+    def confirm_stop_programs(self) -> None:
+        """Ask before ending the Wine session and closing every open program and game."""
+        confirm(
+            self.window,
+            "Stop running programs?",
+            "This ends the Wine session and closes every open BFME program and game in the game environment. "
+            "Unsaved progress in running games may be lost.",
+            "Stop all",
+            self.stop_running_programs,
+        )
+
+    def stop_running_programs(self) -> None:
+        """End the Wine session so hung programs and games close."""
+
+        def done(ok: bool) -> None:
+            if ok:
+                self.toast("Stopped all running programs.")
+            else:
+                self.toast(
+                    self.controller.last_stop_error
+                    or "Could not stop running programs. Open the logs folder from Settings."
+                )
+
+        if not self.controller.stop_running_programs(done):
+            self.toast(self.controller.stop_blocked_reason() or "Not now.")
+
     def confirm_reset(self) -> None:
         confirm(
             self.window,
