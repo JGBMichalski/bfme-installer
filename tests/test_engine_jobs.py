@@ -118,7 +118,7 @@ class World:
         mountinfo = tmp_path / "mountinfo"
         mountinfo.write_text(f"20 1 0:20 / / rw - tmpfs tmpfs rw\n40 20 0:40 / {self.home} rw - ext4 /dev/sda1 rw\n")
         monkeypatch.setattr(MenuShortcuts, "MOUNTINFO", mountinfo)
-        monkeypatch.setattr(Graphics, "probe", lambda: ("vulkan", "Vulkan 1.4 on Test GPU"))
+        monkeypatch.setattr(Graphics, "probe", lambda extra_env=None: ("vulkan", "Vulkan 1.4 on Test GPU"))
         monkeypatch.setattr(AioLauncher, "POLL_SEC", 0.05)
         monkeypatch.setattr(AgeOfTheRing, "WATCH_SEC", 0.05)
         monkeypatch.setattr(Download, "SPEED_INTERVAL_SEC", 0)
@@ -265,6 +265,23 @@ def test_prepare(world):
 
     assert last_status(events).prefix_ready
     assert Log("The game environment is ready.") in events
+
+
+def test_prepare_runs_lspci_only_once(world):
+    calls = world.tmp / "lspci.calls"
+    executable(
+        world.tmp / "bin" / "lspci",
+        f"#!/bin/sh\necho call >> '{calls}'\n"
+        "printf '%s\\n' "
+        "'00:02.0 VGA compatible controller [0300]: Intel Iris Xe [8086:46a6]' "
+        "'01:00.0 Display controller [0380]: AMD Radeon RX 6600M [1002:73ff]'\n",
+    )
+
+    code, events = world.engine(jobs.prepare)
+
+    assert code == jobs.OK
+    assert last_status(events).graphics_cards == 2
+    assert calls.read_text().splitlines() == ["call"]
 
 
 def test_prepare_stops_at_a_failed_check(world, monkeypatch):

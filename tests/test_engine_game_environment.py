@@ -402,8 +402,13 @@ def test_a_damaged_dxvk_where_it_is_is_a_warning_and_is_left_as_it_is(paths, tmp
 
 @pytest.fixture
 def probe(monkeypatch):
-    answer = {"value": ("opengl", "no graphics card with Vulkan was found")}
-    monkeypatch.setattr(Graphics, "probe", lambda: answer["value"])
+    answer = {"value": ("opengl", "no graphics card with Vulkan was found"), "env": None}
+
+    def fake_probe(extra_env=None):
+        answer["env"] = extra_env
+        return answer["value"]
+
+    monkeypatch.setattr(Graphics, "probe", fake_probe)
     return answer
 
 
@@ -444,6 +449,22 @@ def test_a_probe_that_fails_changes_nothing(paths, probe):
     GameEnvironment(paths).detect_graphics(ctx)
     assert ctx.config == Config()
     assert not paths.config.exists()
+
+
+def test_detect_graphics_passes_gpu_selection_env_to_probe(tmp_path, paths, probe, monkeypatch):
+    executable(
+        tmp_path / "bin" / "lspci",
+        "#!/bin/sh\n"
+        "printf '%s\\n' "
+        "'00:02.0 VGA compatible controller [0300]: Intel Iris Xe [8086:46a6]' "
+        "'01:00.0 Display controller [0380]: AMD Radeon RX 6600M [1002:73ff]'\n",
+    )
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+
+    ctx = context(paths, config=Config(gpu="integrated"))
+    GameEnvironment(paths).detect_graphics(ctx)
+
+    assert probe["env"] == {"DRI_PRIME": "0", "MESA_VK_DEVICE_SELECT": "8086:46a6!"}
 
 
 # The player's switch

@@ -75,3 +75,19 @@ def test_a_hung_probe_is_unknown(monkeypatch):
     monkeypatch.setattr(graphics.subprocess, "run", hang)
 
     assert Graphics.probe() == ("unknown", "could not check Vulkan")
+
+
+def test_the_probe_applies_extra_env_to_the_child_process(monkeypatch):
+    seen_env = {}
+
+    def fake_run(cmd, **kwargs):
+        seen_env.update(kwargs["env"])
+        return subprocess.CompletedProcess(cmd, 0, stdout="vulkan Vulkan 1.4 on Selected GPU\n")
+
+    monkeypatch.setattr(graphics.subprocess, "run", fake_run)
+
+    result = Graphics.probe({"DRI_PRIME": "0", "MESA_VK_DEVICE_SELECT": "8086:46a6!"})
+
+    assert result == ("vulkan", "Vulkan 1.4 on Selected GPU")
+    assert seen_env["DRI_PRIME"] == "0"
+    assert seen_env["MESA_VK_DEVICE_SELECT"] == "8086:46a6!"

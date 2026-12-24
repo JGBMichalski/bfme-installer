@@ -239,7 +239,8 @@ class GameEnvironment:
         if ctx.config.graphics_chosen or self.ready():
             return
 
-        backend, why = Graphics.probe()
+        gpu_env = Proton.gpu_env_for(ctx.config.gpu, ctx.cards)
+        backend, why = Graphics.probe(gpu_env)
 
         if backend == "unknown":
             return

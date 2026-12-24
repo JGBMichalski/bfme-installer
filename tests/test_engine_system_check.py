@@ -28,8 +28,13 @@ def paths(tmp_path):
 
 @pytest.fixture
 def probe(monkeypatch):
-    answer = {"value": ("vulkan", "Vulkan 1.4 on Test GPU")}
-    monkeypatch.setattr(Graphics, "probe", lambda: answer["value"])
+    answer = {"value": ("vulkan", "Vulkan 1.4 on Test GPU"), "env": None}
+
+    def fake_probe(extra_env=None):
+        answer["env"] = extra_env
+        return answer["value"]
+
+    monkeypatch.setattr(Graphics, "probe", fake_probe)
     return answer
 
 
@@ -428,3 +433,24 @@ def test_portal_custom_storage_emits_a_flatpak_override_fix(tmp_path, probe, mon
     assert ok is False
     expected = Fix("storage", "flatpak override --user --filesystem=/games/bfme com.jgbmichalski.BfmeInstaller")
     assert expected in events
+
+
+def test_graphics_check_passes_gpu_selection_env_to_probe(tmp_path, paths, probe, monkeypatch):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    lspci = bin_dir / "lspci"
+    lspci.write_text(
+        "#!/bin/sh\n"
+        "printf '%s\\n' "
+        "'00:02.0 VGA compatible controller [0300]: Intel Iris Xe [8086:46a6]' "
+        "'01:00.0 Display controller [0380]: AMD Radeon RX 6600M [1002:73ff]'\n"
+    )
+    lspci.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.setattr(doctor.shutil, "disk_usage", lambda path: Usage(0, 0, 100 * 1024**3))
+
+    run(paths, Config(gpu="integrated"), lib_root(tmp_path, LD, GL32))
+    assert probe["env"] == {"DRI_PRIME": "0", "MESA_VK_DEVICE_SELECT": "8086:46a6!"}
+
+    run(paths, Config(gpu="dedicated"), lib_root(tmp_path, LD, GL32))
+    assert probe["env"] == {"DRI_PRIME": "1", "MESA_VK_DEVICE_SELECT": "1002:73ff!"}

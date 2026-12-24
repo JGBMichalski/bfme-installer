@@ -17,7 +17,6 @@ from .errors import JobCancelled, SetupError
 from .events import Cancelled, Done, Emit, Error, Fix, Log, Progress, SetupStatus, Step
 from .game_environment import GameEnvironment
 from .games import GAMES
-from .graphics import GraphicsCards
 from .lock import SetupLock
 from .menu_shortcuts import MenuShortcuts
 from .paths import Paths
@@ -117,7 +116,7 @@ class Job(Context, ABC):
             graphics=self.config.graphics,
             gpu=self.config.gpu,
             fps_counter=GameEnvironment.fps_counter_on(self.config),
-            graphics_cards=GraphicsCards().count,
+            graphics_cards=self.cards.count,
             storage_path=str(self.paths.storage) if self.paths.has_custom_storage else "",
             storage_available=available,
         )
@@ -173,7 +172,7 @@ class Job(Context, ABC):
         self._ensure_downloads_dir()
 
         # Without the 32-bit extensions Proton's container fails silently, so stop here with the fix.
-        check = SystemCheck(self.paths, self.config, environ=self.environ)
+        check = SystemCheck(self.paths, self.config, environ=self.environ, cards=self._cards)
 
         if check.flatpak_32bit_missing():
             for line in check.FLATPAK_32BIT_HELP.splitlines():
@@ -184,7 +183,7 @@ class Job(Context, ABC):
         def progress(percent: int) -> None:
             self.emit(Progress(percent))
 
-        self.proton = Proton(self.paths, self.config)
+        self.proton = Proton(self.paths, self.config, cards=self._cards)
         self.proton.ensure(progress, self.cancel, self.emit)
         return self.proton
 
@@ -208,7 +207,7 @@ class CheckJob(Job):
     """The system check alone."""
 
     def body(self) -> None:
-        if not SystemCheck(self.paths, self.config, environ=self.environ).run(self.emit):
+        if not SystemCheck(self.paths, self.config, environ=self.environ, cards=self.cards).run(self.emit):
             raise SetupError("The system check found a problem.")
 
 
@@ -236,7 +235,7 @@ class PrepareJob(Job):
     def body(self) -> None:
         self.start("doctor")
 
-        if not SystemCheck(self.paths, self.config, environ=self.environ).run(self.emit):
+        if not SystemCheck(self.paths, self.config, environ=self.environ, cards=self.cards).run(self.emit):
             raise SetupError("Your system needs a change first. Fix the problems above, then try again.")
 
         self.done("doctor")
