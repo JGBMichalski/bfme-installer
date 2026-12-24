@@ -225,6 +225,36 @@ class WindowActions:
         if not self.controller.stop_running_programs(done):
             self.toast(self.controller.stop_blocked_reason() or "Not now.")
 
+    def confirm_repair(self) -> None:
+        confirm(
+            self.window,
+            "Repair the game environment?",
+            "This checks Proton, reapplies registry settings, restores the Arena overlay, clears the shader cache "
+            "and refreshes menu shortcuts. Your installed games, Age of the Ring and saves are not deleted."
+            f"\n\n{CLOSE_FIRST}",
+            "Repair",
+            self.repair,
+            destructive=False,
+        )
+
+    def repair(self) -> None:
+        def done(ok: bool) -> None:
+            if ok:
+                self.toast("The game environment was repaired.")
+                return
+
+            error = self.controller.model.error
+
+            if error:
+                self.toast(f"The repair failed: {error.message}")
+            else:
+                self.toast("The repair failed. Open the logs folder from Settings.")
+
+        if self.controller.repair(done):
+            self.window.nav.pop_to_page(self.window.root_page)
+        else:
+            self.not_now()
+
     def confirm_reset(self) -> None:
         confirm(
             self.window,

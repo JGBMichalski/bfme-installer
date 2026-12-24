@@ -382,6 +382,23 @@ class SetStorageJob(Job):
             self.emit(Done())
 
 
+class RepairJob(Job):
+    """Repair the game environment without deleting installed games or user data."""
+
+    def body(self) -> None:
+        with self.lock():
+            self.ensure_storage(probe=False)
+
+            if not Proton(self.paths, self.config, environ=self.environ).end_session():
+                self.emit(Warn(NO_WINE_SERVER))
+
+            self.environment.clear_stale_markers(self)
+            self.ensure_runner(probe=False)
+            self.environment.repair(self, end_session=False)
+            MenuShortcuts(self.paths, self.environ).sync(self.emit)
+            self.finish("The game environment was repaired.")
+
+
 class ResetJob(Job):
     """Delete the game environment, with every game and program in it."""
 
@@ -471,6 +488,9 @@ class Engine:
     def set_storage(self, path: Path | None, emit: Emit, cancel: threading.Event | None = None) -> int:
         """Run SetStorageJob to change or reset the game environment location."""
         return SetStorageJob(path, emit, cancel, self.environ).run()
+
+    def repair(self, emit: Emit, cancel: threading.Event | None = None) -> int:
+        return RepairJob(emit, cancel, self.environ).run()
 
     def reset(self, emit: Emit, cancel: threading.Event | None = None) -> int:
         return ResetJob(emit, cancel, self.environ).run()

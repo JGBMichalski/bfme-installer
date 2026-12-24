@@ -11,6 +11,7 @@ What is installed lives in flag files in `dir`; every job that runs is added to 
   moddb-down              `install aotr` cannot download it from ModDB
   shortcuts-fails         `sync_shortcuts` fails (the permission is gone, say)
   remove-fails            `remove` fails and deletes nothing
+  repair-fails            `repair` fails and changes nothing
   reset-fails             `reset` fails and deletes nothing
   stop-session-fails      `stop_session` fails with NO_WINE_SERVER
   two-cards               the computer has two graphics cards
@@ -276,6 +277,18 @@ class FakeJobs:
         (self.dir / "graphics").write_text(backend)
         self.report(emit)
         emit(Done())
+        return 0
+
+    def repair(self, emit, cancel=None):
+        self.calls.append("repair")
+
+        if self.has("repair-fails"):
+            return self.fail(emit, None, "could not repair")
+
+        self.flag("prefix")
+        self.report(emit)
+        emit(Done())
+        emit(Log("The game environment was repaired."))
         return 0
 
     def reset(self, emit, cancel=None):

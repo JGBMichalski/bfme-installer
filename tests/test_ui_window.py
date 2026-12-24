@@ -211,7 +211,18 @@ def test_nothing_on_any_page_is_under_them_at_any_size_the_window_can_have(win, 
     across, down = gtk.Orientation.HORIZONTAL, gtk.Orientation.VERTICAL
     least_w = page.measure(across, -1)[0]
     least_h = page.measure(down, least_w)[0]  # the smallest the window can be made, as it is now
-    for state in ("checking", "idle", "running", "cancelled", "failed", "blocked", "unavailable", "removing", "done"):
+    for state in (
+        "checking",
+        "idle",
+        "running",
+        "cancelled",
+        "failed",
+        "blocked",
+        "unavailable",
+        "removing",
+        "repairing",
+        "done",
+    ):
         win.model.state = state
         win.model.removing = "arena" if state == "removing" else None
         win.render()
@@ -274,7 +285,19 @@ def test_the_old_menu_button_is_gone(win, gtk):
 
 
 @pytest.mark.parametrize(
-    "state", ["checking", "idle", "running", "cancelled", "failed", "blocked", "unavailable", "removing", "done"]
+    "state",
+    [
+        "checking",
+        "idle",
+        "running",
+        "cancelled",
+        "failed",
+        "blocked",
+        "unavailable",
+        "removing",
+        "repairing",
+        "done",
+    ],
 )
 def test_settings_is_always_there_and_the_other_two_belong_to_the_home_screen(win, gtk, state):
     win.model.begin_plan(["aio-launcher"])  # the run page shows a step of the plan
@@ -896,3 +919,71 @@ def test_stop_running_programs_failure_shows_error_toast(make_window, fake, toas
     wait_for(5000, lambda: not win.controller.stopping_programs and bool(shown))
 
     assert shown == [NO_WINE_SERVER]
+
+
+# Repairing the game environment
+
+
+def test_repair_confirmation_dialog_is_non_destructive_and_reminds_to_close_programs(win, dialogs):
+    from gi.repository import Adw
+
+    asked = []
+    win.controller.repair = lambda on_done: asked.append(True) or True
+
+    win.actions.confirm_repair()
+    dialog = dialogs[-1]
+
+    assert dialog.get_heading() == "Repair the game environment?"
+    assert "not deleted" in dialog.get_body()
+    assert "Close the AIO Launcher, the Arena and Age of the Ring first" in dialog.get_body()
+    assert dialog.get_response_label("yes") == "Repair"
+    assert dialog.get_response_appearance("yes") == Adw.ResponseAppearance.SUGGESTED
+    assert (dialog.get_default_response(), dialog.get_close_response()) == ("cancel", "cancel")
+
+    dialog.emit("response", "cancel")
+    assert asked == []
+    dialog.emit("response", "yes")
+    assert asked == [True]
+
+
+def test_repair_shows_busy_page_pops_settings_and_toasts_result(make_window, fake, toasts):
+    fake.flag("prefix", "aio-launcher", "arena", "aotr")
+    win = make_window(fake, state="checking")
+    win.controller.start()
+    wait_for(8000, lambda: win.model.state == "done" and not win.controller.runner.busy)
+    win.show_settings()
+    shown = toasts(win)
+
+    win.actions.repair()
+
+    assert win.nav.get_visible_page() is win.root_page
+    assert win.model.state == "repairing"
+    assert win.stack.get_visible_child_name() == "repairing"
+    assert win.repairing.view.get_title() == "Repairing the game environment..."
+    wait_for(8000, lambda: win.model.state == "done" and not win.controller.runner.busy)
+    assert shown == ["The game environment was repaired."]
+    assert win.model.is_installed("aio-launcher")
+    assert win.model.is_installed("aotr")
+
+
+def test_failed_repair_toasts_error_and_keeps_home_screen(make_window, fake, toasts):
+    fake.flag("prefix", "aio-launcher", "repair-fails")
+    win = make_window(fake, state="checking")
+    win.controller.start()
+    wait_for(8000, lambda: win.model.state == "done" and not win.controller.runner.busy)
+    shown = toasts(win)
+
+    win.actions.repair()
+    wait_for(8000, lambda: win.model.state == "done" and not win.controller.runner.busy)
+
+    assert shown == ["The repair failed: could not repair"]
+
+
+def test_closing_the_window_while_repairing_asks_first(win, dialogs):
+    win.model.state = "repairing"
+
+    assert win._on_close_request(win)
+    dialog = dialogs[-1]
+    assert dialog.get_heading() == "The game environment is still being repaired"
+    assert dialog.get_default_response() == "cancel"
+    assert (dialog.get_response_label("cancel"), dialog.get_response_label("yes")) == ("Keep going", "Close anyway")

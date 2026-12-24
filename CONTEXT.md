@@ -65,7 +65,7 @@ One test of whether the computer, or the game environment, has what the setup an
 _Avoid_: Doctor (the script's own word), diagnostic, health check
 
 **Settings**:
-The page of the wizard where a player runs system checks again, changes the graphics, copies a report, opens the logs, or resets the game environment.
+The page of the wizard where a player runs system checks again, changes the graphics, copies a report, opens the logs, or repairs or resets the game environment.
 _Avoid_: Troubleshoot (its old name), Preferences, Doctor, diagnostics
 
 **Reset**:
@@ -73,7 +73,7 @@ Deleting the game environment, including every installed game, so the setup star
 _Avoid_: Reinstall, repair, remove (that is one program)
 
 **Repair**:
-Fixing a damaged setup without deleting the game environment. Planned, not built, and not the same as Reset.
+Fixing a damaged setup without deleting the game environment. Not the same as Reset.
 _Avoid_: Reset, reinstall
 
 **Release**:

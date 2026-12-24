@@ -764,6 +764,9 @@ def test_stop_running_programs_is_refused_while_setup_removing_or_runner_busy(fa
     fake.c.model.state = "removing"
     assert fake.c.stop_running_programs(lambda ok: None) is False
 
+    fake.c.model.state = "repairing"
+    assert fake.c.stop_running_programs(lambda ok: None) is False
+
     fake.c.model.state = "done"
     assert fake.c.run_checks() is True
     assert fake.c.stop_running_programs(lambda ok: None) is False
@@ -787,3 +790,71 @@ def test_stop_running_programs_failure_reports_false_and_preserves_setup_error(f
     assert fake.c.last_stop_error == NO_WINE_SERVER
     assert fake.c.model.error is None
     assert f"WARNING: {NO_WINE_SERVER}" in fake.c.model.log_text()
+
+
+# Repairing the game environment
+
+
+def test_repair_transitions_through_repairing_keeps_programs_and_refreshes_checks(fake):
+    fake.started()
+    fake.states.clear()
+    results = []
+
+    fake.run_until("done", lambda: assert_accepted(fake.c.repair(results.append)))
+
+    assert results == [True]
+    assert fake.states == ["repairing", "checking", "done"]
+    assert fake.calls(raw=True)[-4:] == ["repair", "status", "sync_shortcuts", "check"]
+    assert fake.c.model.is_installed("aio-launcher")
+    assert fake.c.model.is_installed("arena")
+    assert fake.c.model.is_installed("aotr")
+
+
+def assert_accepted(value):
+    assert value is True
+
+
+def test_repair_failure_reports_error_and_refreshes_status(fake):
+    fake.started()
+    fake.flag("repair-fails")
+    seen = []
+
+    fake.run_until(
+        "done",
+        lambda: assert_accepted(fake.c.repair(lambda ok: seen.append((ok, fake.c.model.error.message)))),
+    )
+
+    assert seen == [(False, "could not repair")]
+    assert fake.c.model.error is None
+    assert fake.c.model.is_installed("aio-launcher")
+
+
+def test_repair_is_refused_while_blocked_or_when_storage_is_unavailable(fake):
+    fake.started()
+    before = fake.calls()
+
+    fake.c.model.state = "running"
+    assert not fake.c.repair(lambda ok: None)
+
+    fake.c.model.state = "removing"
+    assert not fake.c.repair(lambda ok: None)
+
+    fake.c.model.state = "repairing"
+    assert "being repaired" in fake.c.blocked_reason()
+    assert not fake.c.repair(lambda ok: None)
+
+    fake.c.model.state = "done"
+    fake.c.apps.state["aio-launcher"] = "running"
+    assert not fake.c.repair(lambda ok: None)
+    fake.c.apps.state["aio-launcher"] = "idle"
+
+    fake.c.model.status = fake.c.model.known.__class__(
+        prefix_ready=False,
+        programs=frozenset(),
+        games=frozenset(),
+        complete=False,
+        storage_path="/run/media/alice/SSD/BFME",
+        storage_available=False,
+    )
+    assert not fake.c.repair(lambda ok: None)
+    assert fake.calls() == before

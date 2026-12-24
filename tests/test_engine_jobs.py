@@ -600,6 +600,63 @@ def test_reset(world):
     assert not world.paths.prefix.exists()
 
 
+def test_repair_verifies_proton_repairs_prefix_and_syncs_shortcuts_without_deleting_games(world, monkeypatch):
+    world.make_prefix()
+    # Installed games, Age of the Ring (blocked by a stale marker), and user Options.ini.
+    AOTR.exe(world.paths).parent.mkdir(parents=True)
+    AOTR.exe(world.paths).write_text("aotr-keep")
+    (world.paths.prefix / AOTR.INSTALLING).touch()
+    (world.paths.prefix / AIO_LAUNCHER.INSTALLING).touch()
+    options = world.paths.roaming / "My Battle for Middle-earth II Files/Options.ini"
+    options.parent.mkdir(parents=True)
+    options.write_text("Resolution = 1920 1080\n")
+    extracting = world.paths.base / "proton/.extracting"
+    extracting.mkdir(parents=True)
+    cache = world.paths.base / "dxvk-cache"
+    cache.mkdir(parents=True)
+    (cache / "broken.dxvk-cache").write_bytes(b"bad")
+    dll = OverlayPattern(world.paths).dll
+    dll.parent.mkdir(parents=True, exist_ok=True)
+    dll.write_bytes(fake_dxvk())
+
+    ensured = []
+
+    def fake_ensure(self, on_progress, cancel, emit):
+        ensured.append(self.folder)
+        return "fake-proton"
+
+    monkeypatch.setattr(Proton, "ensure", fake_ensure)
+
+    code, events = world.engine(jobs.repair)
+
+    assert code == jobs.OK
+    assert len(ensured) == 1
+    assert not (world.paths.prefix / AOTR.INSTALLING).exists()
+    assert not (world.paths.prefix / AIO_LAUNCHER.INSTALLING).exists()
+    assert not extracting.exists()
+    assert not cache.exists()
+    assert AOTR.exe(world.paths).read_text() == "aotr-keep"
+    assert options.read_text() == "Resolution = 1920 1080\n"
+    assert overlay_hooks(load(dll.read_bytes(), IMAGE_BASE), IMAGE_BASE) is not None
+    assert (world.home / f".local/share/applications/{MenuShortcuts.RELEASE_APP_ID}.Aotr.desktop").is_file()
+    assert lines(events) == [
+        NO_WINE_SERVER,
+        *status_lines(aotr="installed", complete="yes"),
+        "@bfme DONE",
+    ]
+    assert Log("The game environment was repaired.") in events
+
+
+def test_repair_fails_when_another_setup_holds_the_lock(world):
+    world.make_prefix()
+
+    with SetupLock(world.paths):
+        code, events = world.engine(jobs.repair)
+
+    assert code == jobs.FAILED
+    assert events[-1] == Error(None, "Another setup is already running. Wait for it to finish.")
+
+
 # What only the engine does
 
 
@@ -896,6 +953,7 @@ def test_disconnected_and_empty_mount_point_keep_shortcuts_and_block_jobs(world,
     for call in (
         (jobs.install, "aio-launcher"),
         (jobs.remove, "aotr"),
+        (jobs.repair,),
         (jobs.reset,),
         (jobs.stop_session,),
         (jobs.open_program, "aotr"),

@@ -24,6 +24,7 @@ class GameEnvironment:
     # Raise it to roll out a new setting: every prefix gets the settings again once.
     SETTINGS_VERSION = 4
     CREATING_MARKER = ".bfme-creating"
+    STALE_MARKERS = (".bfme-aio-launcher-installing", ".bfme-aotr-installing")
     SETTINGS_FILE = "bfme-settings.reg"  # in drive_c while it is imported
     D3D_DLLS = ("d3d8", "d3d9", "d3d10core", "d3d11", "dxgi")
     # Where each architecture's d3d9.dll is. The games are 32-bit; the AIO Launcher and the Arena are 64-bit.
@@ -131,6 +132,51 @@ class GameEnvironment:
             ctx.emit(Log(f"Added what the Arena's in-game overlay looks for to {target}."))
         else:
             ctx.emit(Log(f"Copied {source} to {target}."))
+
+    def clear_stale_markers(self, ctx: Context) -> None:
+        """Remove markers left behind by interrupted installs or Proton extractions."""
+        for name in self.STALE_MARKERS:
+            marker = self.paths.prefix / name
+
+            if marker.exists():
+                marker.unlink(missing_ok=True)
+                ctx.emit(Log(f"Removed stale marker {name}."))
+
+        extracting = self.paths.base / "proton" / ".extracting"
+
+        if extracting.exists():
+            shutil.rmtree(extracting, ignore_errors=True)
+            ctx.emit(Log("Removed interrupted Proton extraction folder."))
+
+    def clear_shader_cache(self, ctx: Context) -> None:
+        """Clear DXVK's shader cache so corrupt shaders do not persist."""
+        cache = self.paths.base / "dxvk-cache"
+
+        if cache.is_dir():
+            shutil.rmtree(cache, ignore_errors=True)
+            ctx.emit(Log("Cleared DXVK shader cache."))
+
+    def repair(self, ctx: Context, *, end_session: bool = True) -> None:
+        """Repair the game environment in place without deleting installed games, Age of the Ring, or user data."""
+        ctx.stop_if_asked()
+
+        if end_session:
+            proton = ctx._proton if ctx._proton is not None else Proton(self.paths, ctx.config, environ=ctx.environ)
+
+            if not proton.end_session():
+                ctx.emit(Warn(NO_WINE_SERVER))
+
+        self.clear_stale_markers(ctx)
+        ctx.stop_if_asked()
+
+        if not self.ready():
+            self.create(ctx)
+
+        ctx.stop_if_asked()
+        self.apply_settings(ctx, force=True)
+        ctx.stop_if_asked()
+        self.put_d3d9(ctx)
+        self.clear_shader_cache(ctx)
 
     def reset(self, ctx: Context) -> None:
         """Delete it, with every game and program in it. Ends its Wine session first."""

@@ -144,11 +144,13 @@ class Controller:
         return self.runner.busy
 
     def blocked_reason(self) -> str | None:
-        """Why Reset or Remove cannot run now, or None. Shortcut-started programs are not tracked, so their dialogs ask to close them."""
+        """Why Reset, Repair or Remove cannot run now, or None. Shortcut-started programs are not tracked, so their dialogs ask to close them."""
         if self.model.state == "running":
             return "The setup is running."
         if self.model.state == "removing":
             return "A program is being removed."
+        if self.model.state == "repairing":
+            return "The game environment is being repaired."
         if self.stopping_programs:
             return "Running programs are being stopped."
         if self.apps.any_running:
@@ -163,6 +165,8 @@ class Controller:
             return "The setup is running."
         if self.model.state == "removing":
             return "A program is being removed."
+        if self.model.state == "repairing":
+            return "The game environment is being repaired."
         if self.stopping_programs:
             return "Running programs are being stopped."
         if self.runner.busy:
@@ -171,7 +175,7 @@ class Controller:
 
     def stop_running_programs(self, on_done: Callable[[bool], None] | None = None) -> bool:
         """End every program in the game environment's Wine session on a background thread.
-        Works while tracked or shortcut-started programs are running; refused while a setup or removal job runs."""
+        Works while tracked or shortcut-started programs are running; refused while a setup, removal or repair job runs."""
         if self.stop_blocked_reason() is not None:
             return False
 
@@ -211,6 +215,21 @@ class Controller:
             GLib.idle_add(finished, code, error)
 
         threading.Thread(target=work, daemon=True).start()
+        return True
+
+    def repair(self, on_done: Callable[[bool], None]) -> bool:
+        """Repair the game environment without deleting installed games, then check the setup again.
+        False if it cannot start now."""
+        if self.blocked_reason() is not None or not self.model.known.storage_available:
+            return False
+
+        def finished(code: int) -> None:
+            on_done(code == 0)
+            self.start()  # refresh status, sync shortcuts and rerun system checks
+
+        self.model.begin_repair()
+        self._on_change()
+        self.runner.run(self.jobs.repair, self._event, finished)
         return True
 
     def reset(self, on_done: Callable[[bool], None]) -> bool:
