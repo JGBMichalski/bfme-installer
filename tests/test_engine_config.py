@@ -39,8 +39,88 @@ def test_an_unknown_backend_is_refused(path):
 
 
 def test_extra_env_is_split_into_variables(path):
-    path.write_text('BFME_EXTRA_ENV="DXVK_HUD=fps WINEDEBUG=-all NOEQUALS"\n')
+    path.write_text('BFME_EXTRA_ENV="DXVK_HUD=fps WINEDEBUG=-all NOEQUALS =NONAME"\n')
     assert ConfigFile(path).load({}).extra_env == {"DXVK_HUD": "fps", "WINEDEBUG": "-all"}
+
+
+@pytest.mark.parametrize(
+    "line,expected",
+    [
+        (
+            'BFME_EXTRA_ENV=DXVK_CONFIG="d3d9.maxFrameRate = 60" PROTON_LOG_DIR="/tmp/my logs" WINEDEBUG=-all\n',
+            {"DXVK_CONFIG": "d3d9.maxFrameRate = 60", "PROTON_LOG_DIR": "/tmp/my logs", "WINEDEBUG": "-all"},
+        ),
+        (
+            "BFME_EXTRA_ENV=DXVK_CONFIG='d3d9.maxFrameRate = 60' PROTON_LOG_DIR='/tmp/my logs'\n",
+            {"DXVK_CONFIG": "d3d9.maxFrameRate = 60", "PROTON_LOG_DIR": "/tmp/my logs"},
+        ),
+        (
+            "BFME_EXTRA_ENV=\"DXVK_CONFIG='d3d9.maxFrameRate = 60' WINEDEBUG=-all\"\n",
+            {"DXVK_CONFIG": "d3d9.maxFrameRate = 60", "WINEDEBUG": "-all"},
+        ),
+        (
+            'BFME_EXTRA_ENV=\'DXVK_CONFIG="d3d9.maxFrameRate = 60" PROTON_LOG_DIR="/tmp/my logs"\'\n',
+            {"DXVK_CONFIG": "d3d9.maxFrameRate = 60", "PROTON_LOG_DIR": "/tmp/my logs"},
+        ),
+        (
+            'BFME_EXTRA_ENV="DXVK_CONFIG=\\"d3d9.maxFrameRate = 60\\""\n',
+            {"DXVK_CONFIG": "d3d9.maxFrameRate = 60"},
+        ),
+        (
+            'BFME_EXTRA_ENV="A=hello world" "B=foo bar"\n',
+            {"A": "hello world", "B": "foo bar"},
+        ),
+        (
+            "BFME_EXTRA_ENV='A=hello world' 'B=foo bar'\n",
+            {"A": "hello world", "B": "foo bar"},
+        ),
+        (
+            'BFME_EXTRA_ENV="A=1" B="2"\n',
+            {"A": "1", "B": "2"},
+        ),
+        (
+            'BFME_EXTRA_ENV=""\n',
+            {},
+        ),
+    ],
+)
+def test_extra_env_preserves_quoted_values_with_spaces(path, line, expected):
+    path.write_text(line)
+    assert ConfigFile(path).load({}).extra_env == expected
+
+
+def test_extra_env_format_and_load_round_trip(path):
+    extra = {
+        "WINEDEBUG": "-all",
+        "DXVK_CONFIG": "d3d9.maxFrameRate = 60",
+        "PROTON_LOG_DIR": "/tmp/my logs",
+        "NOTE": "it's a test",
+        "EMPTY": "",
+    }
+    formatted = ConfigFile.format_extra_env(extra)
+    assert formatted.startswith("WINEDEBUG=-all DXVK_CONFIG='d3d9.maxFrameRate = 60' PROTON_LOG_DIR='/tmp/my logs' ")
+
+    ConfigFile(path).save("BFME_EXTRA_ENV", formatted)
+    assert ConfigFile(path).load({}).extra_env == extra
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'BFME_EXTRA_ENV=DXVK_CONFIG="unclosed\n',
+        'BFME_EXTRA_ENV="DXVK_CONFIG=\'unclosed"\n',
+        'BFME_EXTRA_ENV="unclosed\\"\n',
+    ],
+)
+def test_extra_env_with_malformed_quotes_raises_config_error(path, line):
+    path.write_text(line)
+    with pytest.raises(ConfigError, match="BFME_EXTRA_ENV has invalid quoting"):
+        ConfigFile(path).load({})
+
+
+def test_extra_env_malformed_quotes_in_environment_raises_config_error(path):
+    with pytest.raises(ConfigError, match="BFME_EXTRA_ENV has invalid quoting"):
+        ConfigFile(path).load({"BFME_EXTRA_ENV": 'DXVK_CONFIG="unclosed'})
 
 
 def test_the_file_syntax(path):

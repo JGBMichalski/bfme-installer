@@ -669,3 +669,80 @@ def test_turning_it_off_with_nothing_else_leaves_it_empty(paths):
     assert paths.config.read_text() == "BFME_EXTRA_ENV=\n"
     assert config.extra_env == {}
     assert logs(events)[0] == "FPS counter: off. Saved for this game environment."
+
+
+@pytest.mark.parametrize(
+    "extra_env,expected",
+    [
+        ({}, False),
+        ({"DXVK_HUD": ""}, False),
+        ({"DXVK_HUD": "   "}, False),
+        ({"DXVK_HUD": "0"}, False),
+        ({"DXVK_HUD": "none"}, False),
+        ({"DXVK_HUD": "NONE"}, False),
+        ({"DXVK_HUD": "false"}, False),
+        ({"DXVK_HUD": "False"}, False),
+        ({"DXVK_HUD": "fps"}, True),
+        ({"DXVK_HUD": "1"}, True),
+        ({"DXVK_HUD": "fps,frametimes"}, True),
+        ({"DXVK_HUD": "full"}, True),
+        ({"DXVK_HUD": "frametimes"}, True),
+    ],
+)
+def test_fps_counter_on_handles_disabled_and_custom_dxvk_hud_values(extra_env, expected):
+    assert GameEnvironment.fps_counter_on(Config(extra_env=extra_env)) is expected
+
+
+@pytest.mark.parametrize(
+    "initial,expected",
+    [
+        ("0", "fps"),
+        ("", "fps"),
+        ("none", "fps"),
+        ("FALSE", "fps"),
+        ("frametimes", "frametimes,fps"),
+        ("devinfo,gpuload", "devinfo,gpuload,fps"),
+        ("fps,frametimes", "fps,frametimes"),
+        ("full", "full"),
+        ("1", "1"),
+    ],
+)
+def test_turning_fps_counter_on_preserves_custom_dxvk_hud_tokens_and_replaces_off_values(paths, initial, expected):
+    paths.base.mkdir(parents=True)
+    config = Config(extra_env={"WINEDEBUG": "-all", "DXVK_HUD": initial})
+
+    ctx = context(paths, config=config)
+    GameEnvironment(paths).set_option(ctx, "fps-counter", 1)
+
+    assert ctx.config.extra_env == {"WINEDEBUG": "-all", "DXVK_HUD": expected}
+    assert GameEnvironment.fps_counter_on(ctx.config)
+    assert ConfigFile(paths.config).load({}).extra_env == {"WINEDEBUG": "-all", "DXVK_HUD": expected}
+
+
+def test_toggling_fps_counter_round_trips_extra_env_values_with_spaces(paths):
+    paths.base.mkdir(parents=True)
+    paths.config.write_text('BFME_EXTRA_ENV=DXVK_CONFIG="d3d9.maxFrameRate = 60" PROTON_LOG_DIR="/tmp/my logs"\n')
+
+    ctx = context(paths, config=ConfigFile(paths.config).load({}))
+    GameEnvironment(paths).set_option(ctx, "fps-counter", 1)
+
+    assert paths.config.read_text() == (
+        "BFME_EXTRA_ENV=DXVK_CONFIG='d3d9.maxFrameRate = 60' PROTON_LOG_DIR='/tmp/my logs' DXVK_HUD=fps\n"
+    )
+    reloaded = ConfigFile(paths.config).load({})
+    assert reloaded.extra_env == {
+        "DXVK_CONFIG": "d3d9.maxFrameRate = 60",
+        "PROTON_LOG_DIR": "/tmp/my logs",
+        "DXVK_HUD": "fps",
+    }
+
+    ctx_off = context(paths, config=reloaded)
+    GameEnvironment(paths).set_option(ctx_off, "fps-counter", 0)
+
+    assert paths.config.read_text() == (
+        "BFME_EXTRA_ENV=DXVK_CONFIG='d3d9.maxFrameRate = 60' PROTON_LOG_DIR='/tmp/my logs'\n"
+    )
+    assert ConfigFile(paths.config).load({}).extra_env == {
+        "DXVK_CONFIG": "d3d9.maxFrameRate = 60",
+        "PROTON_LOG_DIR": "/tmp/my logs",
+    }

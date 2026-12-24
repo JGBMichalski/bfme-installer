@@ -138,6 +138,23 @@ def test_the_rows_wait_while_the_setup_runs(gtk):
         assert not row.get_sensitive(), row.get_title()
 
 
+def test_show_fps_is_disabled_with_explanation_when_opengl_is_active(gtk):
+    from gi.repository import Adw
+
+    vulkan_page, _ = settings(status(graphics="vulkan"))
+    vulkan_fps = rows_titled(vulkan_page, Adw.SwitchRow)["Show FPS"]
+    assert vulkan_fps.get_sensitive()
+    assert vulkan_fps.get_subtitle() == "The frame rate in the corner of the game. Vulkan only."
+
+    opengl_page, _ = settings(status(graphics="opengl", fps_counter=True))
+    opengl_fps = rows_titled(opengl_page, Adw.SwitchRow)["Show FPS"]
+    assert not opengl_fps.get_sensitive()
+    assert opengl_fps.get_active()
+    assert opengl_fps.get_subtitle() == (
+        "Only available with Vulkan (DXVK). Switch to Vulkan above to show an FPS counter."
+    )
+
+
 def test_the_settings_file_row_opens_it(gtk):
     from gi.repository import Adw
 

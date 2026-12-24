@@ -192,9 +192,13 @@ class SettingsPage:
 
         counter = Adw.SwitchRow(
             title="Show FPS",
-            subtitle="The frame rate in the corner of the game. Vulkan only.",
+            subtitle=(
+                "Only available with Vulkan (DXVK). Switch to Vulkan above to show an FPS counter."
+                if opengl
+                else "The frame rate in the corner of the game. Vulkan only."
+            ),
             active=m.known.fps_counter,
-            sensitive=free,
+            sensitive=free and not opengl,
         )
         counter.connect(
             "notify::active", lambda row, _param: self.actions.change_option("fps-counter", int(row.get_active()))
