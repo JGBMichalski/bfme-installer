@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from collections import namedtuple
 from pathlib import Path
 
@@ -295,6 +296,21 @@ def test_unpacking_stops_when_cancelled(tmp_path, paths, monkeypatch):
     assert not (AOTR.unpack_dir(paths) / ".complete").exists()
 
 
+def test_watch_wakes_immediately_on_cancel_despite_long_watch_interval(tmp_path, paths, monkeypatch):
+    monkeypatch.setattr(AgeOfTheRing, "WATCH_SEC", 30)
+    executable(tmp_path / "bin" / "7zz", FAKE_7ZIP + "exec /bin/sleep 30\n")
+    (tmp_path / ZIP).write_bytes(b"zip")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    cancel = threading.Event()
+    threading.Timer(0.1, cancel.set).start()
+    started = time.monotonic()
+
+    with pytest.raises(JobCancelled):
+        AOTR.unpack(context(paths, cancel=cancel), tmp_path / ZIP)
+
+    assert time.monotonic() - started < 2.0
+
+
 # The installer's progress
 
 
@@ -458,6 +474,34 @@ def test_the_download_is_checked_against_moddbs_md5(paths, moddb):
     assert zip_path == paths.downloads / ZIP
     assert zip_path.read_bytes() == data
     assert progress(events)[-1] == 100
+
+
+def test_download_zip_cancels_during_md5_verification_and_keeps_the_zip(paths, moddb, monkeypatch):
+    from bfme_wizard.engine.download import Download
+
+    monkeypatch.setattr(Download, "VERIFY_CHUNK", 2048)
+    data = os.urandom(8192)
+    moddb.publish(data, name=ZIP)
+    cancel = threading.Event()
+    checking = False
+    verify_progress = []
+
+    def on_event(event) -> None:
+        nonlocal checking
+        from bfme_wizard.engine.events import Log
+
+        if event == Log("Checking the download."):
+            checking = True
+        elif checking and isinstance(event, Progress):
+            verify_progress.append(event.percent)
+            if event.percent >= 25:
+                cancel.set()
+
+    with pytest.raises(JobCancelled):
+        AOTR.download_zip(context(paths, on_event, cancel=cancel, config=Config()), ModDB().find())
+
+    assert verify_progress[0] == 0
+    assert (paths.downloads / ZIP).read_bytes() == data
 
 
 def test_a_download_with_the_wrong_md5_is_deleted(paths, moddb):

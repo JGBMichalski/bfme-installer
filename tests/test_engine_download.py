@@ -335,3 +335,70 @@ def test_resuming_reports_progress_from_what_is_already_downloaded(file_server, 
 
     assert seen[0] == 50
     assert seen[-1] == 100
+
+
+def test_verify_sha256_reports_progress(tmp_path, monkeypatch):
+    monkeypatch.setattr(Download, "VERIFY_CHUNK", 256 * 1024)
+    path = tmp_path / "f.bin"
+    path.write_bytes(DATA)
+    seen = []
+
+    Download.verify_sha256(path, hashlib.sha256(DATA).hexdigest(), on_progress=seen.append)
+
+    assert seen[0] == 0
+    assert seen == sorted(set(seen))
+    assert seen[-1] == 100
+    assert len(seen) > 2
+
+
+def test_verify_md5_reports_progress(tmp_path, monkeypatch):
+    monkeypatch.setattr(Download, "VERIFY_CHUNK", 256 * 1024)
+    path = tmp_path / "f.bin"
+    path.write_bytes(DATA)
+    seen = []
+
+    Download.verify_md5(path, hashlib.md5(DATA).hexdigest(), on_progress=seen.append)
+
+    assert seen[0] == 0
+    assert seen == sorted(set(seen))
+    assert seen[-1] == 100
+    assert len(seen) > 2
+
+
+def test_verify_sha256_stops_when_cancelled_and_keeps_the_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(Download, "VERIFY_CHUNK", 256 * 1024)
+    path = tmp_path / "f.bin"
+    path.write_bytes(DATA)
+
+    already = threading.Event()
+    already.set()
+    with pytest.raises(JobCancelled):
+        Download.verify_sha256(path, "0" * 64, cancel=already)
+    assert path.exists()
+
+    mid = threading.Event()
+
+    def stop_midway(percent: int) -> None:
+        if percent >= 25:
+            mid.set()
+
+    with pytest.raises(JobCancelled):
+        Download.verify_sha256(path, "0" * 64, cancel=mid, on_progress=stop_midway)
+
+    assert path.exists()
+
+
+def test_verify_md5_stops_when_cancelled_and_keeps_the_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(Download, "VERIFY_CHUNK", 256 * 1024)
+    path = tmp_path / "f.bin"
+    path.write_bytes(DATA)
+    cancel = threading.Event()
+
+    def stop_midway(percent: int) -> None:
+        if percent >= 25:
+            cancel.set()
+
+    with pytest.raises(JobCancelled):
+        Download.verify_md5(path, "0" * 32, cancel=cancel, on_progress=stop_midway)
+
+    assert path.exists()

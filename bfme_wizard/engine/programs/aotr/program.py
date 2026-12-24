@@ -22,6 +22,7 @@ from ...download import Download
 from ...errors import JobCancelled, SetupError
 from ...events import Emit, Log, Progress, report_speed
 from ...paths import Paths
+from ...processes import track_process
 from ..base import Program, Shortcut
 from .moddb import ModDB, RemoteFile
 
@@ -271,7 +272,7 @@ class AgeOfTheRing(Program):
 
         Download(remote.url, zip_path, progress, cancel, report_speed(emit), expected_size=remote.size).run()
         emit(Log("Checking the download."))
-        Download.verify_md5(zip_path, remote.md5)
+        Download.verify_md5(zip_path, remote.md5, cancel=cancel, on_progress=progress)
 
         return zip_path
 
@@ -366,6 +367,7 @@ class AgeOfTheRing(Program):
         paths = ctx.paths
         emit = ctx.emit
         cancel = ctx.cancel
+        ctx.stop_if_asked()
         unpack_dir = self.unpack_dir(paths)
         if contents is None:
             contents = self.check_zip(zip_path, local=local)
@@ -406,13 +408,14 @@ class AgeOfTheRing(Program):
         proton = ctx.proton
         emit = ctx.emit
         cancel = ctx.cancel
+        ctx.stop_if_asked()
         unpack_dir = self.unpack_dir(paths)
 
         def measure() -> int | None:
             return self.install_percent(unpack_dir)
 
         def stop() -> None:
-            proton.stop_session()
+            proton.stop_session(timeout=5)
 
         (paths.prefix / self.INSTALLING).touch()
         paths.logs.mkdir(parents=True, exist_ok=True)
@@ -524,25 +527,45 @@ class AgeOfTheRing(Program):
         process, then on_cancel cleans up after it. Returns the exit status."""
         last = -1
 
-        while process.poll() is None:
-            if cancel is not None and cancel.is_set():
-                process.terminate()
+        with track_process(cancel, process, on_cancel):
+            while process.poll() is None:
+                if cancel is not None and cancel.is_set():
+                    try:
+                        process.terminate()
+                    except OSError:
+                        pass
 
-                if on_cancel is not None:
-                    on_cancel()
+                    if on_cancel is not None:
+                        on_cancel()
 
-                process.wait()
-                raise JobCancelled()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        try:
+                            process.kill()
+                            process.wait(timeout=1)
+                        except (OSError, subprocess.TimeoutExpired):
+                            pass
 
-            percent = measure()
+                    raise JobCancelled()
 
-            if percent is not None:
-                percent = min(percent, 99)
+                percent = measure()
 
-                if percent != last:
-                    emit(Progress(percent))
-                    last = percent
+                if percent is not None:
+                    percent = min(percent, 99)
 
-            time.sleep(self.WATCH_SEC)
+                    if percent != last:
+                        emit(Progress(percent))
+                        last = percent
+
+                if cancel is not None:
+                    if cancel.wait(self.WATCH_SEC):
+                        if process.poll() is None:
+                            continue
+                        if on_cancel is not None:
+                            on_cancel()
+                        raise JobCancelled()
+                else:
+                    time.sleep(self.WATCH_SEC)
 
         return process.returncode

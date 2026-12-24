@@ -11,6 +11,7 @@ gi.require_version("GLib", "2.0")
 from gi.repository import GLib  # noqa: E402
 
 from ..engine.events import Emit, Error, Event  # noqa: E402
+from ..engine.processes import terminate_tracked  # noqa: E402
 
 # A job from engine/jobs.py with its own arguments already given: it takes (emit, cancel) and returns an exit status.
 Job = Callable[[Emit, threading.Event], int]
@@ -18,6 +19,8 @@ Job = Callable[[Emit, threading.Event], int]
 
 class JobRunner:
     """One job at a time. Its events and its end reach the main loop in the order they happened."""
+
+    TERMINATE_TIMEOUT_SEC = 5.0
 
     def __init__(self) -> None:
         self._thread: threading.Thread | None = None
@@ -62,10 +65,25 @@ class JobRunner:
         """Ask the job to stop. It stops before its next step, or at once while it downloads, unpacks or waits."""
         self._cancel.set()
 
-    def terminate(self) -> None:
-        """Stop now. A job has no process of its own to end, so this is the same request: the parts that can take long
-        (downloads, unpacking, the installers) stop at once."""
-        self._cancel.set()
+    def terminate(self, timeout: float | None = None) -> None:
+        """Stop the running job and wait briefly for it and any child processes to exit."""
+        cancel = self._cancel
+        thread = self._thread
+        cancel.set()
+
+        if timeout is None:
+            timeout = self.TERMINATE_TIMEOUT_SEC
+
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=timeout)
+
+        if (
+            terminate_tracked(cancel)
+            and thread is not None
+            and thread.is_alive()
+            and thread is not threading.current_thread()
+        ):
+            thread.join(timeout=min(timeout, 1.0))
 
 
 def _once(callback: Callable, value: object) -> bool:

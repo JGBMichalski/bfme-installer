@@ -64,7 +64,7 @@ class GameEnvironment:
         # "umu-run ''" builds the prefix, then exits with an error because there is nothing to run. That is expected, so
         # check the files it created instead.
         with open(log, "w", encoding="utf-8") as out:
-            ctx.proton.run([""], inprefix=False, output=out)
+            ctx.proton.run([""], inprefix=False, output=out, cancel=ctx.cancel)
 
         if not self._folders_exist():
             for line in log.read_text(errors="replace").splitlines()[-20:]:
@@ -216,17 +216,20 @@ class GameEnvironment:
         reg = paths.drive_c / self.SETTINGS_FILE
         reg.write_text(self.reg_file(backend), encoding="ascii")
 
-        with open(log, "w", encoding="utf-8") as out:
-            code = proton.run(["reg", "import", f"C:\\{self.SETTINGS_FILE}"], inprefix=True, output=out)
+        try:
+            with open(log, "w", encoding="utf-8") as out:
+                code = proton.run(
+                    ["reg", "import", f"C:\\{self.SETTINGS_FILE}"], inprefix=True, output=out, cancel=ctx.cancel
+                )
 
-            if code != 0:
-                for key, name, kind, data in self.settings(backend):
-                    args = ["reg", "add", key, "/v", name, "/t", kind, "/d", data, "/f"]
+                if code != 0:
+                    for key, name, kind, data in self.settings(backend):
+                        args = ["reg", "add", key, "/v", name, "/t", kind, "/d", data, "/f"]
 
-                    if proton.run(args, inprefix=True, output=out) != 0:
-                        emit(Warn(f"Could not set {name}. See {log}"))
-
-        reg.unlink(missing_ok=True)
+                        if proton.run(args, inprefix=True, output=out, cancel=ctx.cancel) != 0:
+                            emit(Warn(f"Could not set {name}. See {log}"))
+        finally:
+            reg.unlink(missing_ok=True)
 
         for old in paths.prefix.glob(".bfme-settings-v*"):
             old.unlink()

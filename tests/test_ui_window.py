@@ -564,6 +564,70 @@ def test_closing_the_window_otherwise_just_closes(win, dialogs):
     assert dialogs[-1].get_heading() == "Setup is still running"
 
 
+def test_stop_and_close_waits_for_worker_cleanup_before_destroying_window(win):
+    import subprocess
+    import sys
+    import threading
+
+    from bfme_wizard.engine.processes import track_process
+
+    win.model.begin_plan(["aio-launcher"])
+    win.model.state = "running"
+    started = threading.Event()
+    child_holder = []
+
+    def job(_emit, cancel):
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        child_holder.append(proc)
+        with track_process(cancel, proc):
+            started.set()
+            cancel.wait(30)
+            proc.terminate()
+            proc.wait(timeout=5)
+        return 130
+
+    win.controller.runner.run(job, lambda _e: None, lambda _c: None)
+    assert started.wait(timeout=5)
+
+    win._stop_and_close()
+
+    assert child_holder[0].poll() is not None
+
+
+def test_stop_and_close_works_with_fake_runner(win):
+    class FakeRunner:
+        busy = True
+        terminated = False
+
+        def terminate(self):
+            self.terminated = True
+
+    win.model.begin_plan(["aio-launcher"])
+    win.model.state = "running"
+    fake_runner = FakeRunner()
+    win.controller.runner = fake_runner
+
+    win._stop_and_close()
+
+    assert fake_runner.terminated is True
+
+
+def test_closing_while_background_job_runs_stops_it_without_prompt(win, dialogs):
+    class FakeRunner:
+        busy = True
+        terminated = False
+
+        def terminate(self):
+            self.terminated = True
+
+    fake_runner = FakeRunner()
+    win.controller.runner = fake_runner
+
+    assert not win._on_close_request(win)
+    assert dialogs == []
+    assert fake_runner.terminated is True
+
+
 # Download speed on the running page
 
 

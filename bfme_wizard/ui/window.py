@@ -215,6 +215,8 @@ class WizardWindow(Adw.ApplicationWindow):
             body = "If you close the window now, setup stops. Everything finished so far is kept, and you can resume later."
             action = "Stop and close"
         else:
+            if self.controller.runner.busy:
+                self.controller.stop_now()
             return False
 
         confirm(self, heading, body, action, self._stop_and_close, cancel="Keep going")

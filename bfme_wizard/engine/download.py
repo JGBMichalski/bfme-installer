@@ -26,6 +26,7 @@ class Download:
     RETRY_DELAY_SEC = 2
     TIMEOUT_SEC = 30
     CHUNK = 64 * 1024
+    VERIFY_CHUNK = 1024 * 1024
     USER_AGENT = "bfme-installer"
     SPEED_INTERVAL_SEC = 1.0  # how often the speed is measured and reported
 
@@ -178,26 +179,67 @@ class Download:
             raise OSError(f"Download size mismatch ({done} of {expected} bytes).")
 
     @classmethod
-    def verify_sha256(cls, path: Path, expected: str) -> None:
+    def verify_sha256(
+        cls,
+        path: Path,
+        expected: str,
+        cancel: threading.Event | None = None,
+        on_progress: Progress | None = None,
+    ) -> None:
         """Delete the file and fail when its SHA-256 is not the expected one."""
-        cls._verify(path, expected, hashlib.sha256())
+        cls._verify(path, expected, hashlib.sha256(), cancel=cancel, on_progress=on_progress)
 
     @classmethod
-    def verify_md5(cls, path: Path, expected: str) -> None:
+    def verify_md5(
+        cls,
+        path: Path,
+        expected: str,
+        cancel: threading.Event | None = None,
+        on_progress: Progress | None = None,
+    ) -> None:
         """Delete the file and fail when its MD5 is not the expected one. ModDB gives only an MD5."""
-        cls._verify(path, expected, hashlib.md5())
+        cls._verify(path, expected, hashlib.md5(), cancel=cancel, on_progress=on_progress)
 
-    @staticmethod
-    def _verify(path: Path, expected: str, digest) -> None:
+    @classmethod
+    def _verify(
+        cls,
+        path: Path,
+        expected: str,
+        digest,
+        cancel: threading.Event | None = None,
+        on_progress: Progress | None = None,
+    ) -> None:
         """Verify the file's checksum. Delete it and raise an error if it does not match the expected value."""
+        if cancel is not None and cancel.is_set():
+            raise JobCancelled()
+
+        total = path.stat().st_size if on_progress is not None else 0
+        done = 0
+        last = -1
+
+        if total and on_progress is not None:
+            on_progress(0)
+            last = 0
+
         with open(path, "rb") as f:
             while True:
-                block = f.read(1024 * 1024)
+                if cancel is not None and cancel.is_set():
+                    raise JobCancelled()
+
+                block = f.read(cls.VERIFY_CHUNK)
 
                 if not block:
                     break
 
                 digest.update(block)
+                done += len(block)
+
+                if total and on_progress is not None:
+                    percent = min(100, done * 100 // total)
+
+                    if percent != last:
+                        on_progress(percent)
+                        last = percent
 
         got = digest.hexdigest()
 
