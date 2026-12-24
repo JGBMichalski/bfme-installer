@@ -1,4 +1,4 @@
-"""The home screen: a card for each installed program, with a button to open it."""
+"""The home screen: a card for each installed program and quick-launch buttons for installed games."""
 
 from __future__ import annotations
 
@@ -11,10 +11,11 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Gtk  # noqa: E402
 
-from ...control.apps import LAUNCH_ERROR_FALLBACK, QUICK_EXIT_NOTE
+from ...control.apps import GAME_LAUNCH_ERROR_FALLBACK, LAUNCH_ERROR_FALLBACK, QUICK_EXIT_NOTE
 from ...control.controller import Controller
+from ...engine.games import GAMES, Game
 from ...engine.programs import PROGRAMS, Program
-from ..widgets import clear, pill, program_icon
+from ..widgets import clear, first_icon, pill, program_icon
 
 if TYPE_CHECKING:
     from ..actions import WindowActions
@@ -78,6 +79,97 @@ class HomePage:
         for info in installed:
             cards.append(self._card(info))
         self.content.append(cards)
+
+        playable = [game for game in GAMES if game.direct_launch and game.key in self.controller.model.known.games]
+        if playable:
+            self.content.append(self._games_section(playable))
+
+    def _games_section(self, playable: list[Game]) -> Gtk.Widget:
+        """Compact quick-launch row for installed direct-launch games (offline play)."""
+        section = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=8,
+            halign=Gtk.Align.CENTER,
+            margin_top=6,
+        )
+        section.append(Gtk.Label(label="Play offline", css_classes=["heading"]))
+        section.append(
+            Gtk.Label(
+                label="Start a game directly for skirmish or campaign. Use the Arena for online play.",
+                wrap=True,
+                justify=Gtk.Justification.CENTER,
+                css_classes=["caption", "dim-label"],
+            )
+        )
+        row = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER, margin_top=4)
+        notes: list[tuple[str, str]] = []
+        games_tracker = self.controller.games
+        stopping = self.controller.stopping_programs
+
+        for game in playable:
+            state = games_tracker.state.get(game.key, "idle")
+            if state == "running":
+                running = Gtk.Box(
+                    spacing=8,
+                    valign=Gtk.Align.CENTER,
+                    css_classes=["card"],
+                )
+                inner = Gtk.Box(
+                    spacing=8,
+                    margin_top=6,
+                    margin_bottom=6,
+                    margin_start=14,
+                    margin_end=10,
+                )
+                inner.append(Gtk.Spinner(spinning=True))
+                status_text = f"{game.name} · Stopping..." if stopping else f"{game.name} · Running"
+                inner.append(Gtk.Label(label=status_text))
+                stop_button = Gtk.Button(
+                    label="Stop",
+                    valign=Gtk.Align.CENTER,
+                    css_classes=["flat", "error"],
+                    tooltip_text="Force-close running programs in the game environment",
+                )
+                stop_button.set_sensitive(not stopping and self.controller.stop_blocked_reason() is None)
+                stop_button.connect("clicked", lambda *_: self._stop_programs())
+                inner.append(stop_button)
+                running.append(inner)
+                row.append(running)
+            else:
+                button = Gtk.Button(
+                    halign=Gtk.Align.CENTER,
+                    valign=Gtk.Align.CENTER,
+                    css_classes=["pill"],
+                    tooltip_text=f"Play {game.name} offline",
+                )
+                button.update_property([Gtk.AccessibleProperty.LABEL], [f"Play {game.name}"])
+                content = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
+                content.append(
+                    Gtk.Image.new_from_icon_name(first_icon("media-playback-start-symbolic", "go-next-symbolic"))
+                )
+                content.append(Gtk.Label(label=game.name))
+                button.set_child(content)
+                button.connect("clicked", lambda *_, key=game.key: self.controller.open_game(key))
+                row.append(button)
+
+            if state == "quick":
+                notes.append(("warning", f"{game.name}: {QUICK_EXIT_NOTE}"))
+            elif state == "error":
+                error = games_tracker.errors.get(game.key) or GAME_LAUNCH_ERROR_FALLBACK
+                notes.append(("error", f"{game.name}: {error}"))
+
+        section.append(row)
+        for css_class, message in notes:
+            section.append(
+                Gtk.Label(
+                    label=message,
+                    wrap=True,
+                    justify=Gtk.Justification.CENTER,
+                    css_classes=["caption", css_class],
+                    max_width_chars=52,
+                )
+            )
+        return section
 
     def _card(self, info: Program) -> Gtk.Widget:
         name = info.key

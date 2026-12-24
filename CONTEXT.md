@@ -17,7 +17,7 @@ The wizard's first page for a new setup, where the player chooses which programs
 _Avoid_: Welcome page, install page
 
 **Home screen**:
-The wizard's page once the setup is complete. It shows the programs that are installed, each with a button to open it, and nothing else.
+The wizard's page once the setup is complete. It shows the programs that are installed, each with a button to open it, plus quick-launch buttons to play installed games offline.
 _Avoid_: Dashboard, finish page, manager
 
 **Programs page**:

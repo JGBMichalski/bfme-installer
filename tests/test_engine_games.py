@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from bfme_wizard.engine.games import GAMES
+from bfme_wizard.engine.errors import SetupError
+from bfme_wizard.engine.games import GAMES, game
 from bfme_wizard.engine.paths import Paths
 
 PATHS = Paths(Path("/b"))
@@ -15,8 +16,8 @@ ROAMING = Path("/b/prefix/drive_c/users/steamuser/AppData/Roaming")
 def test_the_games_in_order_and_then_age_of_the_ring():
     names = []
 
-    for game in GAMES:
-        names.append(game.name)
+    for each in GAMES:
+        names.append(each.name)
 
     assert names == ["BFME", "BFME 2", "Rise of the Witch-king", "Age of the Ring"]
 
@@ -36,8 +37,8 @@ def test_age_of_the_ring_keeps_everything_apart_from_the_games():
     assert AOTR_GAMES.user_data(PATHS) == ROAMING / "Age of the Ring"
     assert AOTR_GAMES.maps_folder == "maps"  # lowercase: the folder the Age of the Ring Launcher made
 
-    for game in GAMES[:3]:
-        assert game.maps_folder == "Maps"
+    for each in GAMES[:3]:
+        assert each.maps_folder == "Maps"
 
 
 def test_age_of_the_ring_is_found_through_its_own_folders_only(tmp_path):
@@ -65,18 +66,33 @@ def test_a_game_has_folders_once_its_folder_exists_and_is_installed_once_its_pro
 
 def test_maps_target_falls_back(tmp_path):
     paths = Paths(tmp_path)
-    game = GAMES[1]
-    game.game_dir(paths).mkdir(parents=True)
-    assert game.maps_target(paths) == game.game_dir(paths)
-    game.user_data(paths).mkdir(parents=True)
-    assert game.maps_target(paths) == game.user_data(paths)
-    (game.user_data(paths) / "Maps").mkdir()
-    assert game.maps_target(paths) == game.user_data(paths) / "Maps"
+    chosen = GAMES[1]
+    chosen.game_dir(paths).mkdir(parents=True)
+    assert chosen.maps_target(paths) == chosen.game_dir(paths)
+    chosen.user_data(paths).mkdir(parents=True)
+    assert chosen.maps_target(paths) == chosen.user_data(paths)
+    (chosen.user_data(paths) / "Maps").mkdir()
+    assert chosen.maps_target(paths) == chosen.user_data(paths) / "Maps"
 
 
 @pytest.mark.parametrize("index,key,folder", [(0, "bfme1", "BFME1"), (1, "bfme2", "BFME2"), (2, "rotwk", "RotWK")])
 def test_each_game_folder(index, key, folder):
-    game = GAMES[index]
+    chosen = GAMES[index]
 
-    assert game.key == key
-    assert game.game_dir(PATHS) == Path("/b/prefix/drive_c") / folder
+    assert chosen.key == key
+    assert chosen.game_dir(PATHS) == Path("/b/prefix/drive_c") / folder
+
+
+def test_game_lookup_finds_each_game_and_rejects_unknown_keys():
+    for each in GAMES:
+        assert game(each.key) is each
+
+    with pytest.raises(SetupError, match="Unknown game: bogus."):
+        game("bogus")
+
+
+def test_direct_launch_is_enabled_for_aio_games_and_disabled_for_age_of_the_ring():
+    for each in GAMES[:3]:
+        assert each.direct_launch is True
+
+    assert AOTR_GAMES.direct_launch is False

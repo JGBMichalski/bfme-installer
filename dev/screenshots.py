@@ -97,6 +97,10 @@ class StubJobs:
         """Open the specified program, emitting Progress and Step events as needed."""
         return 0
 
+    def open_game(self, game, emit, cancel=None) -> int:
+        """Open the specified game directly."""
+        return 0
+
 
 def capture(window, path: str) -> None:
     """Capture the current appearance of the given window and save it as a PNG at the specified path."""

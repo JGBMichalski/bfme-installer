@@ -1,4 +1,4 @@
-"""The Game folders page: one group per game, with its game folder and its maps and user data."""
+"""The Game folders page: one group per game, with its game folder, maps/user data, and patch guidance."""
 
 from __future__ import annotations
 
@@ -15,6 +15,10 @@ from ...engine.games import GAMES
 from ...engine.paths import Paths
 from ..widgets import first_icon
 
+PATCH_SWITCH_NOTICE = (
+    "Don't switch patches in the AIO Launcher after installing a game — it can break BFME 2 under Proton."
+)
+
 
 class GameFoldersPage:
     """Game folders page: one group per game, one row per folder."""
@@ -26,7 +30,6 @@ class GameFoldersPage:
             title="Game folders",
             description="Open a folder in your file manager to add maps or copy files.",
         )
-        any_installed = False
         # A game that is not installed has no folders to open, so it has no group.
         paths = Paths.of()
 
@@ -41,10 +44,19 @@ class GameFoldersPage:
             )
             return
 
-        for game in GAMES:
-            if not game.has_folders(paths):
-                continue
+        visible = [game for game in GAMES if game.has_folders(paths)]
 
+        if not visible:
+            self.view.set_content(
+                Adw.StatusPage(
+                    title="No games installed",
+                    description="Install a game with the AIO Launcher or install Age of the Ring, and its folders will be here.",
+                    icon_name=first_icon("folder-symbolic", "folder-open-symbolic"),
+                )
+            )
+            return
+
+        for game in visible:
             group = Adw.PreferencesGroup(title=GLib.markup_escape_text(game.name))
             for title, subtitle, target in (
                 ("Game folder", "Installed files and patches", game.game_dir(paths)),
@@ -55,14 +67,46 @@ class GameFoldersPage:
                 row.connect("activated", lambda *_, t=target: open_folder(t))
                 group.add(row)
             page.add(group)
-            any_installed = True
-        if not any_installed:
-            self.view.set_content(
-                Adw.StatusPage(
-                    title="No games installed",
-                    description="Install a game with the AIO Launcher, and its folders will be here.",
-                    icon_name=first_icon("folder-symbolic", "folder-open-symbolic"),
-                )
-            )
-            return
-        self.view.set_content(page)
+
+        has_aio_games = any(game.installed_by == "aio-launcher" for game in visible)
+        if has_aio_games:
+            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            body.append(self._patch_notice())
+            page.set_vexpand(True)
+            body.append(page)
+            self.view.set_content(body)
+        else:
+            self.view.set_content(page)
+
+    @staticmethod
+    def _patch_notice() -> Adw.Clamp:
+        card = Gtk.Box(
+            spacing=12,
+            css_classes=["card"],
+            margin_top=12,
+            margin_bottom=0,
+            margin_start=12,
+            margin_end=12,
+        )
+        inner = Gtk.Box(
+            spacing=12,
+            margin_top=10,
+            margin_bottom=10,
+            margin_start=14,
+            margin_end=14,
+            hexpand=True,
+        )
+        icon = Gtk.Image.new_from_icon_name(first_icon("dialog-warning-symbolic", "dialog-information-symbolic"))
+        icon.add_css_class("warning")
+        icon.set_valign(Gtk.Align.CENTER)
+        label = Gtk.Label(
+            label=PATCH_SWITCH_NOTICE,
+            wrap=True,
+            xalign=0,
+            hexpand=True,
+            css_classes=["caption"],
+        )
+        inner.append(icon)
+        inner.append(label)
+        card.append(inner)
+        return Adw.Clamp(maximum_size=600, tightening_threshold=400, child=card)

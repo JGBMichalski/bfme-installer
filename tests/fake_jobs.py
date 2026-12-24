@@ -322,6 +322,15 @@ class FakeJobs:
         time.sleep(self.app_seconds)
         return 0
 
+    def open_game(self, game, emit, cancel=None):
+        self.calls.append(f"open_game {game}")
+
+        if game == "bad-exit":
+            return 3
+
+        time.sleep(self.app_seconds)
+        return 0
+
 
 def idle_controller(on_change=lambda: None):
     """A controller for a page that only needs one: nothing is installed and nothing runs until asked."""

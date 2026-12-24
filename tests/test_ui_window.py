@@ -341,6 +341,17 @@ def test_a_second_press_does_not_stack_another_copy(win):
     assert win.nav.get_navigation_stack().get_n_items() == 2
 
 
+def test_home_screen_refreshes_directly_launched_game_state_on_render(win, gtk):
+    win.model.status = status("aio-launcher", "arena", "bfme2")
+    win.render()
+    assert "Play offline" in labels(win.home.content, gtk)
+    assert "BFME 2 · Running" not in labels(win.home.content, gtk)
+
+    win.controller.games.state["bfme2"] = "running"
+    win.render()
+    assert "BFME 2 · Running" in labels(win.home.content, gtk)
+
+
 def test_the_banner_for_a_failed_check_opens_settings(win):
     from bfme_wizard.engine.events import Check
 
