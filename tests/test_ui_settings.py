@@ -44,6 +44,9 @@ class RecordedActions:
     def confirm_reset(self):
         self.asked.append(("confirm_reset",))
 
+    def confirm_stop_programs(self):
+        self.asked.append(("confirm_stop_programs",))
+
     def change_graphics(self, backend):
         self.asked.append(("change_graphics", backend))
 
@@ -188,4 +191,47 @@ def test_storage_location_row_shows_default_custom_and_disconnected_states(gtk):
     missing_page, _ = settings(status(storage_path="/run/media/alice/SSD/BFME", storage_available=False))
     rows = rows_titled(missing_page, Adw.ActionRow)
     assert "(not connected)" in rows["Game environment location"].get_subtitle()
+    assert not rows["Stop running programs"].get_sensitive()
     assert not rows["Reset game environment"].get_sensitive()
+
+
+def test_stop_running_programs_row_is_above_reset_and_enabled_when_ready_or_running(gtk):
+    from gi.repository import Adw
+
+    page, asked = settings(status("aio-launcher", prefix_ready=True))
+    action_rows = [w for w in descendants(page.view) if isinstance(w, Adw.ActionRow)]
+    titles = [r.get_title() for r in action_rows]
+    assert titles.index("Stop running programs") == titles.index("Reset game environment") - 1
+
+    stop_row = rows_titled(page, Adw.ActionRow)["Stop running programs"]
+    assert stop_row.get_sensitive()
+    stop_row.emit("activated")
+    assert asked == [("confirm_stop_programs",)]
+
+    # Still sensitive while a tracked program is running (when Reset is disabled).
+    page.controller.apps.state["aio-launcher"] = "running"
+    page.refresh()
+    rows = rows_titled(page, Adw.ActionRow)
+    assert rows["Stop running programs"].get_sensitive()
+    assert not rows["Reset game environment"].get_sensitive()
+
+
+def test_stop_running_programs_row_disabled_when_unready_running_setup_or_stopping(gtk):
+    from gi.repository import Adw
+
+    # Not ready yet
+    unready, _ = settings(status(prefix_ready=False), state="idle")
+    assert not rows_titled(unready, Adw.ActionRow)["Stop running programs"].get_sensitive()
+
+    # Setup running
+    busy, _ = settings(status("aio-launcher", prefix_ready=True), state="running")
+    assert not rows_titled(busy, Adw.ActionRow)["Stop running programs"].get_sensitive()
+
+    # Currently stopping
+    page, _ = settings(status("aio-launcher", prefix_ready=True))
+    page.controller.stopping_programs = True
+    page.refresh()
+    stop_row = rows_titled(page, Adw.ActionRow)["Stop running programs"]
+    assert not stop_row.get_sensitive()
+    assert stop_row.get_subtitle() == "Stopping running programs..."
+    assert any(isinstance(w, gtk.Spinner) for w in descendants(stop_row))

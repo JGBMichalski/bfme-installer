@@ -15,12 +15,20 @@ def feed(model, *events):
 ALL = status("aio-launcher", "arena", "aotr")
 
 
-def home_page(installed):
+class RecordedActions:
+    def __init__(self, asked):
+        self.asked = asked
+
+    def confirm_stop_programs(self):
+        self.asked.append(("confirm_stop_programs",))
+
+
+def home_page(installed, actions=None):
     from bfme_wizard.ui.pages.home import HomePage
 
     c = idle_controller()
     c.model.status = installed
-    page = HomePage(c, lambda: "1.0.0")
+    page = HomePage(c, lambda: "1.0.0", actions)
     page.refresh()
     return c, page
 
@@ -66,10 +74,28 @@ def test_a_running_program_shows_that_and_a_quick_exit_says_so_softly(gtk):
     c, page = home_page(ALL)
     c.apps.state.update({"aio-launcher": "running", "arena": "quick"})
     page.refresh()
-    assert [b.get_label() for b in buttons(page.content, gtk)] == ["Open", "Open"]  # not the running one
+    assert [b.get_label() for b in buttons(page.content, gtk)] == ["Stop", "Open", "Open"]
     text = labels(page.content, gtk)
     assert "Running" in text
     assert any("Closed after a few seconds" in line for line in text)
+
+
+def test_stop_button_on_running_card_confirms_stop_and_disables_while_stopping(gtk):
+    asked = []
+    c, page = home_page(ALL, RecordedActions(asked))
+    c.apps.state["aio-launcher"] = "running"
+    page.refresh()
+
+    stop_button = next(b for b in buttons(page.content, gtk) if b.get_label() == "Stop")
+    assert stop_button.get_sensitive()
+    stop_button.emit("clicked")
+    assert asked == [("confirm_stop_programs",)]
+
+    c.stopping_programs = True
+    page.refresh()
+    stop_button = next(b for b in buttons(page.content, gtk) if b.get_label() == "Stop")
+    assert not stop_button.get_sensitive()
+    assert "Stopping..." in labels(page.content, gtk)
 
 
 def test_a_program_that_failed_to_start_shows_the_error_message_and_keeps_open(gtk):
@@ -82,12 +108,13 @@ def test_a_program_that_failed_to_start_shows_the_error_message_and_keeps_open(g
     assert not any("Closed after a few seconds" in line for line in labels(page.content, gtk))
 
 
-def test_an_updating_arena_shows_updating_status_and_download_speed(gtk):
+def test_an_updating_arena_hides_stop_button_and_shows_updating_status_and_download_speed(gtk):
     c, page = home_page(ALL)
     c.apps.state["arena"] = "running"
     c.apps.updating["arena"] = True
     page.refresh()
     assert "Updating..." in labels(page.content, gtk)
+    assert "Stop" not in [b.get_label() for b in buttons(page.content, gtk)]
 
     c.apps.speed["arena"] = 3_200_000
     page.refresh()

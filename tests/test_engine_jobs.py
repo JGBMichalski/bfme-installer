@@ -897,8 +897,39 @@ def test_disconnected_and_empty_mount_point_keep_shortcuts_and_block_jobs(world,
         (jobs.install, "aio-launcher"),
         (jobs.remove, "aotr"),
         (jobs.reset,),
+        (jobs.stop_session,),
         (jobs.open_program, "aotr"),
     ):
         assert world.engine(*call)[0] == jobs.FAILED
 
     assert list(ext.iterdir()) == []
+
+
+# Stopping running programs
+
+
+def test_stop_session_ends_wine_session_and_does_not_block_on_setup_lock(world, monkeypatch):
+    world.make_prefix()
+    proton_folder = world.tmp / "proton"
+    wineserver_log = world.tmp / "wineserver.log"
+    executable(proton_folder / "files/bin/wineserver", f"#!/bin/sh\necho \"$WINEPREFIX $*\" >> '{wineserver_log}'\n")
+    monkeypatch.setenv("BFME_PROTONPATH", str(proton_folder))
+
+    with SetupLock(world.paths):
+        code, events = world.engine(jobs.stop_session)
+
+    assert code == jobs.OK
+    assert wineserver_log.read_text() == f"{world.paths.prefix} -k\n{world.paths.prefix} -w\n"
+    assert Log("Stopped all running programs.") in events
+    assert lines(events) == ["@bfme DONE"]
+
+
+def test_stop_session_without_wineserver_warns_and_fails(world):
+    from bfme_wizard.engine.proton import NO_WINE_SERVER as NO_WINE_SERVER_MSG
+
+    world.make_prefix()
+
+    code, events = world.engine(jobs.stop_session)
+
+    assert code == jobs.FAILED
+    assert lines(events) == [NO_WINE_SERVER, f"@bfme ERROR - {NO_WINE_SERVER_MSG}"]

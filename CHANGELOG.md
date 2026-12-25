@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- You can force-close hung games and programs in the game environment with **Stop** on a running program card on the home screen or **Stop running programs** in Settings.
+
 ### Fixed
 
 - `BFME_EXTRA_ENV` in `config.env` now preserves spaces and quoting when reading and saving, treats `DXVK_HUD=0` (or empty/`none`/`false`) as off while preserving custom `DXVK_HUD` flags when enabling the FPS counter, and Settings now disables **Show FPS** with an explanation when OpenGL is active.

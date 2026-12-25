@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 import gi
 
@@ -15,6 +16,9 @@ from ...control.controller import Controller
 from ...engine.programs import PROGRAMS, Program
 from ..widgets import clear, pill, program_icon
 
+if TYPE_CHECKING:
+    from ..actions import WindowActions
+
 # What the page says when there is no card to show. A complete setup always has one, so this is only a safety net.
 NOTHING_INSTALLED = "Nothing is installed. Use the download button at the top to install a program."
 CARD_ICON_SIZE = 64
@@ -25,8 +29,13 @@ CORNER_CLEARANCE = 46
 class HomePage:
     """One card for each program that is installed. Installing and removing programs is the Programs page's job."""
 
-    def __init__(self, controller: Controller, version: Callable[[], str]) -> None:
-        self.controller, self.version = controller, version
+    def __init__(
+        self,
+        controller: Controller,
+        version: Callable[[], str],
+        actions: WindowActions | None = None,
+    ) -> None:
+        self.controller, self.version, self.actions = controller, version, actions
         self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.content = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL,
@@ -94,10 +103,22 @@ class HomePage:
             )
         )
         if state == "running":
+            stopping = self.controller.stopping_programs
+            updating = apps.updating.get(name, False)
             running = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER, margin_top=4, margin_bottom=4)
             running.append(Gtk.Spinner(spinning=True))
-            running.append(Gtk.Label(label=apps.running_label(name)))
+            running.append(Gtk.Label(label="Stopping..." if stopping else apps.running_label(name)))
             inner.append(running)
+            if not updating:
+                stop_button = Gtk.Button(
+                    label="Stop",
+                    halign=Gtk.Align.CENTER,
+                    css_classes=["flat", "error"],
+                    tooltip_text="Force-close running programs in the game environment",
+                )
+                stop_button.set_sensitive(not stopping and self.controller.stop_blocked_reason() is None)
+                stop_button.connect("clicked", lambda *_: self._stop_programs())
+                inner.append(stop_button)
         else:
             inner.append(pill("Open", lambda n=name: self.controller.open_app(n)))
         if state == "quick":
@@ -123,3 +144,7 @@ class HomePage:
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["card"])
         card.append(inner)
         return card
+
+    def _stop_programs(self) -> None:
+        if self.actions is not None:
+            self.actions.confirm_stop_programs()

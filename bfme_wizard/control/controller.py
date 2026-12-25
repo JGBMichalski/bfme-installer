@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Iterable
 from functools import partial
 from pathlib import Path
 
-from ..engine import events
-from ..engine.events import Event
-from ..engine.jobs import Engine, PrepareJob
-from ..engine.programs import program
-from .apps import AppLauncher
-from .model import SetupModel
-from .runner import JobRunner
-from .steps import STEPS
+import gi
+
+gi.require_version("GLib", "2.0")
+from gi.repository import GLib  # noqa: E402
+
+from ..engine import events  # noqa: E402
+from ..engine.events import Event  # noqa: E402
+from ..engine.jobs import Engine, PrepareJob  # noqa: E402
+from ..engine.programs import program  # noqa: E402
+from .apps import AppLauncher  # noqa: E402
+from .model import SetupModel  # noqa: E402
+from .runner import JobRunner  # noqa: E402
+from .steps import STEPS  # noqa: E402
 
 
 class _StorageEvents:
@@ -49,6 +55,8 @@ class Controller:
         self._on_change = on_change
         self.apps = AppLauncher(self.jobs.open_program, on_change, on_event=self._app_event)
         self._offer = offer  # what the shortcut that opened the wizard wanted, used once (see start)
+        self.stopping_programs = False
+        self.last_stop_error: str | None = None
 
     def start(self) -> None:
         """Check what is installed. The old plan is dropped, the choice stays."""
@@ -141,11 +149,69 @@ class Controller:
             return "The setup is running."
         if self.model.state == "removing":
             return "A program is being removed."
+        if self.stopping_programs:
+            return "Running programs are being stopped."
         if self.apps.any_running:
             return "A program is still running."
         if self.runner.busy:
             return "Something else is still running. Try again in a moment."
         return None
+
+    def stop_blocked_reason(self) -> str | None:
+        """Why stopping running programs cannot run now, or None. Running programs are allowed."""
+        if self.model.state == "running":
+            return "The setup is running."
+        if self.model.state == "removing":
+            return "A program is being removed."
+        if self.stopping_programs:
+            return "Running programs are being stopped."
+        if self.runner.busy:
+            return "Something else is still running. Try again in a moment."
+        return None
+
+    def stop_running_programs(self, on_done: Callable[[bool], None] | None = None) -> bool:
+        """End every program in the game environment's Wine session on a background thread.
+        Works while tracked or shortcut-started programs are running; refused while a setup or removal job runs."""
+        if self.stop_blocked_reason() is not None:
+            return False
+
+        self.stopping_programs = True
+        self.last_stop_error = None
+        self._on_change()
+
+        def handle_event(event: Event) -> bool:
+            self._app_event(event)
+            return False
+
+        def finished(code: int, error: str | None) -> bool:
+            self.stopping_programs = False
+            self.last_stop_error = None if code == 0 else error
+            self._on_change()
+            if on_done is not None:
+                on_done(code == 0)
+            return False
+
+        def work() -> None:
+            error: str | None = None
+
+            def emit(event: Event) -> None:
+                nonlocal error
+                if isinstance(event, events.Error):
+                    error = event.message
+                if isinstance(event, (events.Log, events.Warn)):
+                    GLib.idle_add(handle_event, event)
+
+            try:
+                code = self.jobs.stop_session(emit, threading.Event())
+            except Exception as exc:
+                error = str(exc) or "Could not stop running programs."
+                GLib.idle_add(handle_event, events.Log(f"ERROR: {error}"))
+                code = 1
+
+            GLib.idle_add(finished, code, error)
+
+        threading.Thread(target=work, daemon=True).start()
+        return True
 
     def reset(self, on_done: Callable[[bool], None]) -> bool:
         """Delete the game environment, then check the setup again. False if it cannot start now."""
