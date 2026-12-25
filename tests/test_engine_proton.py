@@ -471,6 +471,25 @@ def test_the_proton_download_says_so(paths, file_server):
     assert events == [Log(f"Downloading {DEFAULT_PROTONPATH}.tar.gz.")]
 
 
+def test_proton_download_reports_transfer_bytes_when_progress_and_emit_are_given(paths, file_server):
+    from bfme_wizard.engine.events import Progress
+
+    data = proton_tarball()
+    file_server.files["/p.tar.gz"] = data
+    events = []
+
+    Proton(paths, Config()).ensure(
+        on_progress=lambda p: events.append(Progress(p)),
+        url=file_server.url("/p.tar.gz"),
+        sha256=hashlib.sha256(data).hexdigest(),
+        emit=events.append,
+    )
+
+    transfer_events = [e for e in events if isinstance(e, Progress) and e.done_bytes is not None]
+    assert transfer_events
+    assert transfer_events[-1] == Progress(100, done_bytes=len(data), total_bytes=len(data))
+
+
 # The graphics card and DXVK's settings
 
 

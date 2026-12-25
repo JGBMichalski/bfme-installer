@@ -474,6 +474,9 @@ def test_the_download_is_checked_against_moddbs_md5(paths, moddb):
     assert zip_path == paths.downloads / ZIP
     assert zip_path.read_bytes() == data
     assert progress(events)[-1] == 100
+    transfer_events = [e for e in events if isinstance(e, Progress) and e.done_bytes is not None]
+    assert transfer_events
+    assert transfer_events[-1] == Progress(100, done_bytes=len(data), total_bytes=len(data))
 
 
 def test_download_zip_cancels_during_md5_verification_and_keeps_the_zip(paths, moddb, monkeypatch):

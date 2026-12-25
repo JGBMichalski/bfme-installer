@@ -680,6 +680,102 @@ def test_a_download_of_unknown_size_shows_its_speed_alone(win):
     assert win.running.note.get_text() == "640 KB/s"
 
 
+def test_a_download_with_bytes_and_speed_shows_size_and_eta(win):
+    from bfme_wizard.engine.events import Progress, Speed, Step
+
+    win.model.begin_plan(["aotr"])
+    win.model.begin_job("aotr")
+
+    for event in (
+        Step("aotr-download", "start"),
+        Progress(38, done_bytes=7_220_000_000, total_bytes=19_000_000_000),
+        Speed(4_200_000),
+    ):
+        win.model.feed_event(event)
+
+    win.render()
+    assert win.running.note.get_text() == "38% · 7.2 / 19.0 GB · 4.2 MB/s · ~47 min left"
+
+
+def test_a_download_with_bytes_only_and_unknown_total_degrades_gracefully(win):
+    from bfme_wizard.engine.events import Progress, Speed, Step
+
+    win.model.begin_plan(["aio-launcher"])
+    win.model.begin_job("aio-launcher")
+
+    win.model.feed_event(Step("aio-launcher", "start"))
+    win.model.feed_event(Progress(50, done_bytes=150_000_000, total_bytes=300_000_000))
+    win.render()
+    assert win.running.note.get_text() == "50% · 150 / 300 MB"
+
+    win.model.feed_event(Step("arena", "start"))
+    win.model.feed_event(Progress(None, done_bytes=12_400_000, total_bytes=None))
+    win.model.feed_event(Speed(640_000))
+    win.render()
+    assert win.running.note.get_text() == "12.4 MB · 640 KB/s"
+
+
+def test_running_page_cancel_button_says_stopping_when_requested(win):
+    from bfme_wizard.engine.events import Step
+
+    win.model.begin_plan(["aio-launcher"])
+    win.model.begin_job("aio-launcher")
+    win.model.feed_event(Step("aio-launcher", "start"))
+    win.render()
+    assert win.running.cancel.get_label() == "Cancel"
+    assert win.running.cancel.get_sensitive()
+
+    win.model.request_cancel()
+    win.render()
+    assert win.running.cancel.get_label() == "Stopping..."
+    assert not win.running.cancel.get_sensitive()
+
+
+def test_running_page_live_log_drawer_is_collapsed_updates_lazily_and_clears_corner_buttons(win, gtk, monkeypatch):
+    from bfme_wizard.engine.events import Log, Progress, Speed, Step, Warn
+
+    win.model.begin_plan(["aotr"])
+    win.model.begin_job("aotr")
+    win.model.feed_event(Step("aotr-download", "start"))
+    win.model.feed_event(Log("Finding Age of the Ring on ModDB..."))
+    win.model.feed_event(Warn("Mirror 1 slow, trying mirror 2."))
+    win.render()
+
+    assert not win.running.details_expander.get_expanded()
+    assert win.running.details_expander.get_label() == "Show details"
+
+    buf = win.running.log_buffer
+    text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), True)
+    assert "Finding Age of the Ring on ModDB..." in text
+    assert "WARNING: Mirror 1 slow, trying mirror 2." in text
+
+    # Progress and speed ticks do not rewrite the text buffer when the log has not changed.
+    writes = []
+    real_set_text = buf.set_text
+
+    def spy_set_text(value):
+        writes.append(value)
+        return real_set_text(value)
+
+    monkeypatch.setattr(buf, "set_text", spy_set_text)
+    win.model.feed_event(Progress(10, done_bytes=1_900_000_000, total_bytes=19_000_000_000))
+    win.model.feed_event(Speed(4_200_000))
+    win.render()
+    assert writes == []
+
+    # Expanding and receiving a new log line updates the drawer cleanly and still clears corner buttons.
+    win.running.details_expander.set_expanded(True)
+    win.model.feed_event(Log("Downloading AotR_Standalone_10.0.0_Installer.zip."))
+    win.render()
+    updated = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), True)
+    assert updated.endswith("Downloading AotR_Standalone_10.0.0_Installer.zip.")
+
+    rect = layout(win, 640, 560)
+    bx, by, bw, bh = rect(corner_buttons(win, gtk)["Settings"])
+    for what, (x, y, w, h) in things_on_the_page(win, rect, gtk):
+        assert not (x < bx + bw and bx < x + w and y < by + bh and by < y + h), f"{what} overlaps Settings button"
+
+
 # Custom storage location
 
 

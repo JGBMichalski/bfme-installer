@@ -9,7 +9,7 @@ import pytest
 
 from bfme_wizard.engine.download import Download
 from bfme_wizard.engine.errors import JobCancelled, SetupError
-from bfme_wizard.engine.events import Log, Warn
+from bfme_wizard.engine.events import Log, Progress, Warn
 from bfme_wizard.engine.games import GAMES
 from bfme_wizard.engine.jobs import StatusJob
 from bfme_wizard.engine.paths import Paths
@@ -493,6 +493,40 @@ def test_a_tool_download_says_so(paths, file_server):
     program("workshop").install(context(paths, events.append), url=file_server.url("/tool.exe"))
 
     assert logs(events) == ["Downloading WorkshopStudio.exe."]
+
+
+def test_aio_launcher_download_reports_progress_and_bytes(paths, aio_launcher_env):
+    events = []
+
+    AIO_LAUNCHER.install(context(paths, events.append, proton=aio_launcher_env["proton"]), url=aio_launcher_env["url"])
+
+    progress = [e for e in events if isinstance(e, Progress)]
+    assert progress
+    assert progress[-1] == Progress(100, done_bytes=len(b"setup"), total_bytes=len(b"setup"))
+
+
+def test_arena_download_reports_progress_and_bytes(paths, arena_server):
+    _, host = arena_server
+    events = []
+
+    install_arena(paths, host, events)
+
+    progress = [e for e in events if isinstance(e, Progress)]
+    assert progress
+    assert progress[-1] == Progress(100, done_bytes=len(ARENA_BUILD), total_bytes=len(ARENA_BUILD))
+
+
+@pytest.mark.parametrize("tool", TOOL_KEYS)
+def test_tool_download_reports_progress_and_bytes(paths, file_server, tool):
+    payload = b"tool-binary-payload"
+    file_server.files["/tool.exe"] = payload
+    events = []
+
+    program(tool).install(context(paths, events.append), url=file_server.url("/tool.exe"))
+
+    progress = [e for e in events if isinstance(e, Progress)]
+    assert progress
+    assert progress[-1] == Progress(100, done_bytes=len(payload), total_bytes=len(payload))
 
 
 # The list of programs

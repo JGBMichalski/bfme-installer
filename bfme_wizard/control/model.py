@@ -50,6 +50,7 @@ class SetupModel:
     def __init__(self) -> None:
         self.state = "checking"
         self.log: list[str] = []
+        self.log_version = 0
         self.status: events.SetupStatus | None = None  # known after a status check
         self.plan = Plan()
         self.job: str | None = None  # the job that is running, or failed
@@ -82,6 +83,8 @@ class SetupModel:
         """Forget what the last script run reported. Step results stay."""
         self.current: str | None = None
         self.progress: int | None = None
+        self.done_bytes: int | None = None
+        self.total_bytes: int | None = None
         self.speed: int | None = None  # bytes per second of the download that is running
         if not keep_checks:
             self.checks: dict[str, events.Check] = {}
@@ -134,6 +137,7 @@ class SetupModel:
     def _add_to_log(self, text: str) -> None:
         """Add a line to the job log, keeping it within the maximum number of lines."""
         self.log.append(text)
+        self.log_version += 1
         if len(self.log) > MAX_LOG_LINES:
             del self.log[: len(self.log) - MAX_LOG_LINES]
 
@@ -145,6 +149,8 @@ class SetupModel:
             if e.id not in steps:
                 return
             self.progress = None
+            self.done_bytes = None
+            self.total_bytes = None
             self.speed = None
             if e.status == "start":
                 steps[e.id] = "running"
@@ -155,6 +161,8 @@ class SetupModel:
                     self.current = None
         elif isinstance(e, events.Progress):
             self.progress = e.percent
+            self.done_bytes = e.done_bytes
+            self.total_bytes = e.total_bytes
         elif isinstance(e, events.Speed):
             self.speed = e.bytes_per_second
         elif isinstance(e, events.Check):
@@ -324,3 +332,46 @@ def speed_text(bytes_per_second: int) -> str:
         return f"{bytes_per_second / 1_000_000:.1f} MB/s"
 
     return f"{bytes_per_second // 1000} KB/s"
+
+
+def size_text(done_bytes: int, total_bytes: int | None = None) -> str:
+    """Format transferred bytes, e.g. "7.2 / 19.0 GB", "145 / 300 MB", or "12.4 MB"."""
+    done = max(0, done_bytes)
+
+    if total_bytes is not None and total_bytes > 0:
+        if total_bytes >= 1_000_000_000:
+            return f"{done / 1_000_000_000:.1f} / {total_bytes / 1_000_000_000:.1f} GB"
+        if total_bytes >= 100_000_000:
+            return f"{done / 1_000_000:.0f} / {total_bytes / 1_000_000:.0f} MB"
+        if total_bytes >= 1_000_000:
+            return f"{done / 1_000_000:.1f} / {total_bytes / 1_000_000:.1f} MB"
+        if total_bytes >= 1_000:
+            return f"{done / 1_000:.0f} / {total_bytes / 1_000:.0f} KB"
+        return f"{done} / {total_bytes} B"
+
+    if done >= 1_000_000_000:
+        return f"{done / 1_000_000_000:.1f} GB"
+    if done >= 1_000_000:
+        return f"{done / 1_000_000:.1f} MB"
+    if done >= 1_000:
+        return f"{done // 1_000} KB"
+    return f"{done} B"
+
+
+def eta_text(remaining_bytes: int, bytes_per_second: int | None) -> str:
+    """Format estimated time remaining, e.g. "~35 s left", "~42 min left", or "~1 h 12 min left"."""
+    if bytes_per_second is None or bytes_per_second <= 0 or remaining_bytes <= 0:
+        return ""
+
+    seconds = max(1, round(remaining_bytes / bytes_per_second))
+    if seconds < 60:
+        return f"~{seconds} s left"
+
+    minutes = round(seconds / 60)
+    if minutes < 60:
+        return f"~{minutes} min left"
+
+    hours, rem_minutes = divmod(minutes, 60)
+    if rem_minutes == 0:
+        return f"~{hours} h left"
+    return f"~{hours} h {rem_minutes} min left"

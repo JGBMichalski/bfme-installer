@@ -3,7 +3,7 @@ import time
 import pytest
 
 from bfme_wizard.control.apps import AppLauncher
-from bfme_wizard.control.model import SetupModel, speed_text
+from bfme_wizard.control.model import SetupModel, eta_text, size_text, speed_text
 from bfme_wizard.control.plan import Plan
 from bfme_wizard.control.steps import STEPS
 from bfme_wizard.engine.events import Cancelled, Check, Done, Error, Fix, Log, Progress, Speed, Step, Warn
@@ -478,16 +478,22 @@ def test_log_is_bounded():
         m.feed_event(Log(f"line {i}"))
     assert len(m.log) == 2000
     assert m.log[-1] == "line 4999"
+    assert m.log_version == 5000
 
 
-def test_a_download_speed_is_shown_until_the_step_changes():
+def test_a_download_speed_and_transfer_bytes_are_shown_until_the_step_changes():
     m = planned("aio-launcher", environment_ready=True)
     run_next(m)
-    feed(m, Step("aio-launcher", "start"), Progress(40), Speed(3_200_000))
-    assert (m.progress, m.speed) == (40, 3_200_000)
+    feed(
+        m,
+        Step("aio-launcher", "start"),
+        Progress(40, done_bytes=40_000_000, total_bytes=100_000_000),
+        Speed(3_200_000),
+    )
+    assert (m.progress, m.done_bytes, m.total_bytes, m.speed) == (40, 40_000_000, 100_000_000, 3_200_000)
 
     feed(m, Step("aio-launcher", "done"))
-    assert (m.progress, m.speed) == (None, None)
+    assert (m.progress, m.done_bytes, m.total_bytes, m.speed) == (None, None, None, None)
 
 
 @pytest.mark.parametrize(
@@ -501,6 +507,43 @@ def test_a_download_speed_is_shown_until_the_step_changes():
 )
 def test_speed_text(bytes_per_second, text):
     assert speed_text(bytes_per_second) == text
+
+
+@pytest.mark.parametrize(
+    "done_bytes, total_bytes, text",
+    [
+        (7_220_000_000, 19_000_000_000, "7.2 / 19.0 GB"),
+        (145_000_000, 300_000_000, "145 / 300 MB"),
+        (12_400_000, 45_000_000, "12.4 / 45.0 MB"),
+        (250_000, 800_000, "250 / 800 KB"),
+        (50, 100, "50 / 100 B"),
+        (12_400_000, None, "12.4 MB"),
+        (1_500_000_000, None, "1.5 GB"),
+        (640_000, None, "640 KB"),
+        (500, None, "500 B"),
+    ],
+)
+def test_size_text(done_bytes, total_bytes, text):
+    assert size_text(done_bytes, total_bytes) == text
+
+
+@pytest.mark.parametrize(
+    "remaining_bytes, bytes_per_second, text",
+    [
+        (0, 4_200_000, ""),
+        (-10, 4_200_000, ""),
+        (10_000, 0, ""),
+        (10_000, None, ""),
+        (100, 1_000_000, "~1 s left"),
+        (35_000_000, 1_000_000, "~35 s left"),
+        (2_520_000_000, 1_000_000, "~42 min left"),
+        (11_780_000_000, 4_200_000, "~47 min left"),
+        (3_600_000_000, 1_000_000, "~1 h left"),
+        (4_320_000_000, 1_000_000, "~1 h 12 min left"),
+    ],
+)
+def test_eta_text(remaining_bytes, bytes_per_second, text):
+    assert eta_text(remaining_bytes, bytes_per_second) == text
 
 
 # The model: games, graphics and checks

@@ -10,7 +10,7 @@ from pathlib import Path
 from ..context import Context
 from ..download import Download
 from ..errors import SetupError
-from ..events import Log, Warn, report_speed
+from ..events import Log, Warn, report_speed, report_transfer
 from ..paths import Paths
 from .base import Program, Shortcut
 
@@ -92,6 +92,7 @@ class Arena(Program):
             tmp,
             cancel=cancel,
             on_speed=report_speed(emit),
+            on_transfer=report_transfer(emit),
         ).run()
 
         if remote:

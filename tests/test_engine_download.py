@@ -402,3 +402,64 @@ def test_verify_md5_stops_when_cancelled_and_keeps_the_file(tmp_path, monkeypatc
         Download.verify_md5(path, "0" * 32, cancel=cancel, on_progress=stop_midway)
 
     assert path.exists()
+
+
+def test_on_transfer_reports_done_and_total_bytes(file_server, tmp_path):
+    file_server.files["/f.bin"] = DATA
+    seen = []
+
+    Download(file_server.url("/f.bin"), tmp_path / "f.bin", on_transfer=lambda d, t: seen.append((d, t))).run()
+
+    assert seen
+    assert all(total == len(DATA) for _, total in seen)
+    assert [done for done, _ in seen] == sorted(done for done, _ in seen)
+    assert seen[-1] == (len(DATA), len(DATA))
+
+
+def test_on_transfer_reports_bytes_without_content_length(file_server, tmp_path, monkeypatch):
+    file_server.files["/f.bin"] = DATA
+    file_server.no_length = True
+    monkeypatch.setattr(download_module.time, "monotonic", Clock())
+    percents = []
+    transfers = []
+
+    Download(
+        file_server.url("/f.bin"),
+        tmp_path / "f.bin",
+        on_progress=percents.append,
+        on_transfer=lambda d, t: transfers.append((d, t)),
+    ).run()
+
+    assert percents == []
+    assert transfers
+    assert all(total is None for _, total in transfers)
+    assert transfers[-1] == (len(DATA), None)
+
+
+def test_on_transfer_reports_resumed_and_already_complete_bytes(file_server, tmp_path):
+    file_server.files["/f.bin"] = DATA
+    half = len(DATA) // 2
+    (tmp_path / "f.bin.part").write_bytes(DATA[:half])
+    seen = []
+
+    Download(
+        file_server.url("/f.bin"),
+        tmp_path / "f.bin",
+        expected_size=len(DATA),
+        on_transfer=lambda d, t: seen.append((d, t)),
+    ).run()
+
+    assert seen[0] == (half, len(DATA))
+    assert seen[-1] == (len(DATA), len(DATA))
+
+    # Already complete part file reports immediately without network requests.
+    (tmp_path / "complete.bin.part").write_bytes(DATA)
+    complete_seen = []
+    Download(
+        file_server.url("/f.bin"),
+        tmp_path / "complete.bin",
+        expected_size=len(DATA),
+        on_transfer=lambda d, t: complete_seen.append((d, t)),
+    ).run()
+
+    assert complete_seen == [(len(DATA), len(DATA))]

@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - You can force-close hung games and programs in the game environment with **Stop** on a running program card on the home screen or **Stop running programs** in Settings.
 - **Repair game environment** in Settings (and a **Repair** button on Arena overlay warnings) checks Proton, reapplies registry settings, restores the Arena overlay, clears the DXVK shader cache, clears stale install markers, and refreshes menu shortcuts without deleting installed games, Age of the Ring, or saves.
+- The running setup page now reports download progress for the AIO Launcher, the Arena and tools, displays transferred size and estimated time remaining alongside download speed, and adds a collapsible **Show details** live log drawer.
 
 ### Fixed
 
