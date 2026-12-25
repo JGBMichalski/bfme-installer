@@ -6,6 +6,7 @@ The file holds plain `KEY=value` lines, as the setup script wrote them. Its valu
 from __future__ import annotations
 
 import os
+import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -36,8 +37,38 @@ class ConfigFile:
         self.path = path
 
     @staticmethod
-    def _parse(line: str) -> tuple[str, str] | None:
-        """(key, value) for a `KEY=value` or `export KEY=value` line, else None. Quotes around the value are removed."""
+    def _unquote(value: str) -> str:
+        """Remove one pair of outer quotes wrapping the entire value, keeping separate quoted tokens intact."""
+        if len(value) >= 2 and value[0] == "'" and value[-1] == "'":
+            if "'" not in value[1:-1]:
+                return value[1:-1]
+            return value
+
+        if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+            out: list[str] = []
+            i = 1
+
+            while i < len(value):
+                ch = value[i]
+
+                if ch == "\\" and i + 1 < len(value) and value[i + 1] in ('"', "\\"):
+                    out.append(value[i + 1])
+                    i += 2
+                    continue
+
+                if ch == '"':
+                    return "".join(out) if i == len(value) - 1 else value
+
+                out.append(ch)
+                i += 1
+
+            return value
+
+        return value
+
+    @classmethod
+    def _parse(cls, line: str) -> tuple[str, str] | None:
+        """(key, value) for a `KEY=value` or `export KEY=value` line, else None. Outer quotes around the value are removed."""
         line = line.strip()
 
         if line.startswith("export "):
@@ -48,13 +79,12 @@ class ConfigFile:
         if not sep or not key.isidentifier():
             return None
 
-        value = value.strip()
+        return key, cls._unquote(value.strip())
 
-        # Remove surrounding quotes from the value, if any.
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-            value = value[1:-1]
-
-        return key, value
+    @staticmethod
+    def format_extra_env(extra: dict[str, str]) -> str:
+        """Format extra environment variables as a `BFME_EXTRA_ENV` value that round-trips through `load()`."""
+        return " ".join(f"{name}={shlex.quote(value)}" for name, value in extra.items())
 
     def _lines(self) -> list[str]:
         try:
@@ -97,11 +127,17 @@ class ConfigFile:
             raise ConfigError(f'BFME_GPU must be auto, dedicated or integrated, not "{gpu}".')
 
         extra: dict[str, str] = {}
+        raw_extra = values.get("BFME_EXTRA_ENV", "")
 
-        for word in values.get("BFME_EXTRA_ENV", "").split():
+        try:
+            words = shlex.split(raw_extra)
+        except ValueError as error:
+            raise ConfigError(f"BFME_EXTRA_ENV has invalid quoting: {error}.") from error
+
+        for word in words:
             name, sep, extra_value = word.partition("=")
 
-            if sep:
+            if sep and name:
                 extra[name] = extra_value
 
         raw_storage = values.get("BFME_STORAGE_DIR", "").strip()

@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `BFME_EXTRA_ENV` in `config.env` now preserves spaces and quoting when reading and saving, treats `DXVK_HUD=0` (or empty/`none`/`false`) as off while preserving custom `DXVK_HUD` flags when enabling the FPS counter, and Settings now disables **Show FPS** with an explanation when OpenGL is active.
 - Choosing the dedicated or integrated graphics card now works properly on computers without an NVIDIA card (such as Intel or AMD integrated graphics paired with an AMD dedicated card), and Vulkan detection now checks the graphics card you chose.
 - Opening a program now shows setup errors on its card and tool row, displays download status while the Arena updates on launch, avoids false quick-exit warnings after normal play sessions, and returns the program's exit status from menu shortcuts.
 - Stopping setup or closing the window while setup is running now ends active installers, unpacking, game environment setup, and download verification promptly without leaving background processes or temporary folders behind.

@@ -287,20 +287,33 @@ class GameEnvironment:
         else:
             emit(Log("The settings were applied again."))
 
-    @staticmethod
-    def fps_counter_on(config: Config) -> bool:
-        """Whether DXVK draws its frame counter: BFME_EXTRA_ENV sets DXVK_HUD, to anything."""
-        return "DXVK_HUD" in config.extra_env
+    _DXVK_HUD_OFF = frozenset({"", "0", "none", "false"})
+    _DXVK_HUD_INCLUDES_FPS = frozenset({"1", "fps", "full"})
+
+    @classmethod
+    def fps_counter_on(cls, config: Config) -> bool:
+        """Whether DXVK draws its frame counter: BFME_EXTRA_ENV sets DXVK_HUD to an active value."""
+        raw = config.extra_env.get("DXVK_HUD", "").strip()
+        tokens = [token.strip().lower() for token in raw.split(",") if token.strip()]
+        return bool(tokens) and not all(token in cls._DXVK_HUD_OFF for token in tokens)
 
     def _with_fps_counter(self, config: Config, on: bool) -> dict[str, str]:
-        """BFME_EXTRA_ENV with DXVK_HUD=fps in it or out of it. Everything else the player put there stays."""
-        extra = {}
+        """BFME_EXTRA_ENV with DXVK_HUD enabled or removed. Everything else the player put there stays."""
+        extra = {name: value for name, value in config.extra_env.items() if name != "DXVK_HUD"}
 
-        for name, value in config.extra_env.items():
-            if name != "DXVK_HUD":
-                extra[name] = value
+        if not on:
+            return extra
 
-        if on:
+        if self.fps_counter_on(config):
+            current = config.extra_env["DXVK_HUD"].strip()
+            tokens = [token.strip() for token in current.split(",") if token.strip()]
+            lowered = {token.lower() for token in tokens}
+
+            if lowered & self._DXVK_HUD_INCLUDES_FPS:
+                extra["DXVK_HUD"] = current
+            else:
+                extra["DXVK_HUD"] = ",".join([*tokens, "fps"])
+        else:
             extra["DXVK_HUD"] = "fps"
 
         return extra
@@ -318,12 +331,7 @@ class GameEnvironment:
 
         if option == "fps-counter":
             extra = self._with_fps_counter(config, bool(value))
-            words = []
-
-            for name, extra_value in extra.items():
-                words.append(f"{name}={extra_value}")
-
-            ConfigFile(self.paths.config).save(key, " ".join(words))
+            ConfigFile(self.paths.config).save(key, ConfigFile.format_extra_env(extra))
             config = dataclasses.replace(config, extra_env=extra)
         else:
             ConfigFile(self.paths.config).save(key, str(value))
