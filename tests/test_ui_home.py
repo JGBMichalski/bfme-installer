@@ -131,3 +131,66 @@ def test_with_nothing_installed_it_points_at_the_button_that_installs(gtk):
 def test_the_version_is_at_the_bottom(gtk):
     _c, page = home_page(ALL)
     assert "Version 1.0.0" in labels(page.box, gtk, "caption")
+
+
+def test_play_offline_section_shows_installed_direct_launch_games_and_starts_them(gtk):
+    c, page = home_page(status("aio-launcher", "arena", "aotr", "bfme1", "bfme2", "rotwk", "aotr-games"))
+    opened = []
+    c.open_game = opened.append
+
+    text = labels(page.content, gtk)
+    assert "Play offline" in text
+    assert "BFME" in text
+    assert "BFME 2" in text
+    assert "Rise of the Witch-king" in text
+
+    game_buttons = [b for b in buttons(page.content, gtk) if b.get_tooltip_text() and "offline" in b.get_tooltip_text()]
+    assert [b.get_tooltip_text() for b in game_buttons] == [
+        "Play BFME offline",
+        "Play BFME 2 offline",
+        "Play Rise of the Witch-king offline",
+    ]
+    for button in game_buttons:
+        button.emit("clicked")
+    assert opened == ["bfme1", "bfme2", "rotwk"]
+
+
+def test_play_offline_section_is_hidden_when_only_age_of_the_ring_is_installed(gtk):
+    _c, page = home_page(status("aotr", "aotr-games"))
+    assert "Play offline" not in labels(page.content, gtk)
+
+
+def test_running_game_on_home_screen_shows_spinner_and_stop_button(gtk):
+    from tests.helpers import descendants
+
+    asked = []
+    c, page = home_page(status("aio-launcher", "arena", "bfme2", "rotwk"), RecordedActions(asked))
+    c.games.state["bfme2"] = "running"
+    page.refresh()
+
+    text = labels(page.content, gtk)
+    assert "BFME 2 · Running" in text
+    assert any(isinstance(w, gtk.Spinner) for w in descendants(page.content))
+    stop_button = next(b for b in buttons(page.content, gtk) if b.get_label() == "Stop")
+    assert stop_button.get_sensitive()
+    stop_button.emit("clicked")
+    assert asked == [("confirm_stop_programs",)]
+
+    c.stopping_programs = True
+    page.refresh()
+    assert "BFME 2 · Stopping..." in labels(page.content, gtk)
+    stop_button = next(b for b in buttons(page.content, gtk) if b.get_label() == "Stop")
+    assert not stop_button.get_sensitive()
+
+
+def test_game_quick_exit_and_error_notes_show_on_home_screen_while_keeping_buttons(gtk):
+    c, page = home_page(status("aio-launcher", "arena", "bfme1", "bfme2"))
+    c.games.state["bfme1"] = "quick"
+    c.games.state["bfme2"] = "error"
+    c.games.errors["bfme2"] = "BFME 2 is not installed."
+    page.refresh()
+
+    assert any(line.startswith("BFME: Closed after a few seconds") for line in labels(page.content, gtk, "warning"))
+    assert "BFME 2: BFME 2 is not installed." in labels(page.content, gtk, "error")
+    game_buttons = [b for b in buttons(page.content, gtk) if b.get_tooltip_text() and "offline" in b.get_tooltip_text()]
+    assert len(game_buttons) == 2

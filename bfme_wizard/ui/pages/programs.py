@@ -71,6 +71,7 @@ class ProgramsPage:
             m.state,
             m.removing,
             c.checking,
+            c.blocked_reason(),
         )
         if key == self._key:
             return
