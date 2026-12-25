@@ -101,23 +101,31 @@ def test_a_development_build_or_a_non_flatpak_run_never_checks(run_check):
 class FakeBus:
     """Stands in for the session bus and the Flatpak update portal."""
 
-    def __init__(self, fail_create=None, fail_update=None):
+    def __init__(self, fail_create=None, fail_update=None, *, defer=False):
         self.fail_create, self.fail_update = fail_create, fail_update
+        self.defer = defer
         self.calls, self.callback, self.unsubscribed = [], None, False
-
-    def call_sync(self, _name, _path, _iface, method, _params, _reply, _flags, _timeout, _cancel):
-        self.calls.append(method)
-        if self.fail_create:
-            raise GLib.Error(self.fail_create)
-        return GLib.Variant("(o)", ("/org/freedesktop/portal/Flatpak/update_monitor/1/2",))
+        self.pending = []
 
     def call(self, _name, _path, _iface, method, _params, _reply, _flags, _timeout, _cancel, callback):
         self.calls.append(method)
         if callback:
+            if self.defer:
+                self.pending.append((callback, method))
+            else:
+                callback(self, method)
+
+    def flush(self):
+        while self.pending:
+            callback, method = self.pending.pop(0)
             callback(self, method)
 
-    def call_finish(self, _result):
-        if self.fail_update:
+    def call_finish(self, result):
+        if result == "CreateUpdateMonitor":
+            if self.fail_create:
+                raise GLib.Error(self.fail_create)
+            return GLib.Variant("(o)", ("/org/freedesktop/portal/Flatpak/update_monitor/1/2",))
+        if result == "Update" and self.fail_update:
             raise GLib.Error(self.fail_update)
 
     def signal_subscribe(self, _s, _i, _name, _path, _a, _f, callback):
@@ -202,6 +210,60 @@ def test_install_does_nothing_unless_an_update_is_available():
     u.state = "updating"
     u.install()
     assert bus.calls == []
+
+
+def test_install_uses_async_bus_get_when_no_bus_factory_is_given(monkeypatch):
+    from gi.repository import Gio
+
+    bus = FakeBus(defer=True)
+    pending_bus = []
+
+    def fake_bus_get(bus_type, _cancellable, callback):
+        assert bus_type == Gio.BusType.SESSION
+        pending_bus.append(callback)
+
+    monkeypatch.setattr(Gio, "bus_get", fake_bus_get)
+    monkeypatch.setattr(Gio, "bus_get_finish", lambda _res: bus)
+    monkeypatch.setattr(Gio, "bus_get_sync", lambda *_args: (_ for _ in ()).throw(AssertionError("sync bus_get")))
+
+    states = []
+    u = Updater("com.example.App", lambda: states.append(u.state), local="0.2.2")
+    u.state, u.remote = "available", "0.3.0"
+
+    u.install()
+    # Second click while Gio.bus_get is still in flight is ignored.
+    u.install()
+
+    assert u.state == "updating"
+    assert len(pending_bus) == 1
+    assert bus.calls == []
+
+    pending_bus[0](None, "bus-ready")
+    assert bus.calls == ["CreateUpdateMonitor"]
+    bus.flush()
+    assert bus.calls == ["CreateUpdateMonitor", "Update"]
+    bus.emit(status=2)
+    assert u.state == "done"
+    assert bus.calls == ["CreateUpdateMonitor", "Update", "Close"]
+
+
+def test_async_bus_get_error_fails_cleanly(monkeypatch):
+    from gi.repository import Gio
+
+    def fake_bus_get(_bus_type, _cancellable, callback):
+        callback(None, "bus-error")
+
+    def fake_bus_get_finish(_res):
+        raise GLib.Error("no session bus")
+
+    monkeypatch.setattr(Gio, "bus_get", fake_bus_get)
+    monkeypatch.setattr(Gio, "bus_get_finish", fake_bus_get_finish)
+
+    u = Updater("com.example.App", lambda: None, local="0.2.2")
+    u.state, u.remote = "available", "0.3.0"
+    u.install()
+
+    assert (u.state, u.error) == ("failed", "no session bus")
 
 
 def test_the_restart_waits_for_this_instance_then_starts_the_newest_version():

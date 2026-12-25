@@ -7,6 +7,7 @@ import time
 
 import pytest
 
+from bfme_wizard.engine import jobs as engine_jobs
 from bfme_wizard.engine.download import Download
 from bfme_wizard.engine.errors import JobCancelled, SetupError
 from bfme_wizard.engine.events import Log, Progress, Warn
@@ -119,6 +120,7 @@ def test_the_status_of_each_layout(paths, layout, tmp_path, monkeypatch):
     # One graphics card, whatever computer runs the test.
     executable(tmp_path / "bin" / "lspci", "#!/bin/sh\necho '00:02.0 VGA compatible controller: Intel'\n")
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")
+    monkeypatch.setattr(engine_jobs, "free_gb", lambda *_args, **_kwargs: None)
     build(paths, LAYOUTS[layout])
 
     found = StatusJob([].append, environ={"BFME_HOME": str(paths.base)}).setup_status()
@@ -484,6 +486,34 @@ def test_the_arena_update_check_names_the_app_not_python(paths, arena_server):
     install_arena(paths, host)
 
     assert server.agents == ["bfme-installer"]
+
+
+def test_arena_open_sets_default_winedebug_and_respects_overrides(paths, tmp_path, monkeypatch):
+    from bfme_wizard.engine.config import Config
+    from bfme_wizard.engine.context import Context
+    from bfme_wizard.engine.proton import Proton
+
+    seen = tmp_path / "winedebug.txt"
+    executable(tmp_path / "bin" / "umu-run", f"#!/bin/sh\nprintf '%s\\n' \"$WINEDEBUG\" > '{seen}'\n")
+    executable(tmp_path / "bin" / "lspci", "#!/bin/sh\n")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")
+    put(ARENA.exe(paths))
+
+    # Default when WINEDEBUG is unset in both environment and BFME_EXTRA_ENV.
+    ctx = Context(paths, config=Config(), proton=Proton(paths, Config(), "p", environ={}))
+    assert ARENA.open(ctx) == 0
+    assert seen.read_text().strip() == ARENA.DEFAULT_WINEDEBUG
+
+    # Respects WINEDEBUG from process environment.
+    ctx_env = Context(paths, config=Config(), proton=Proton(paths, Config(), "p", environ={"WINEDEBUG": "-all"}))
+    assert ARENA.open(ctx_env) == 0
+    assert seen.read_text().strip() == "-all"
+
+    # Respects WINEDEBUG from BFME_EXTRA_ENV (and wins over default and process env).
+    cfg = Config(extra_env={"WINEDEBUG": "warn+all"})
+    ctx_cfg = Context(paths, config=cfg, proton=Proton(paths, cfg, "p", environ={"WINEDEBUG": "-all"}))
+    assert ARENA.open(ctx_cfg) == 0
+    assert seen.read_text().strip() == "warn+all"
 
 
 def test_a_tool_download_says_so(paths, file_server):

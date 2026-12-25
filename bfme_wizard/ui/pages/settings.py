@@ -84,6 +84,7 @@ class SettingsPage:
             m.known.graphics_cards,
             m.known.storage_path,
             m.known.storage_available,
+            m.known.storage_free_gb,
         )
         if key == self._key and not force:
             return
@@ -141,7 +142,7 @@ class SettingsPage:
         m = self.controller.model
         free = self.controller.blocked_reason() is None
         path = m.known.storage_path
-        subtitle = storage_subtitle(path, m.known.storage_available)
+        subtitle = storage_subtitle(path, m.known.storage_available, m.known.storage_free_gb)
         row = Adw.ActionRow(
             title="Game environment location", subtitle=GLib.markup_escape_text(subtitle), subtitle_lines=2
         )
@@ -327,7 +328,7 @@ class SettingsPage:
         for title, subtitle, action in (
             (
                 "Copy diagnostics",
-                "Version, your computer's desktop and graphics card, system checks and the end of the latest logs. Check it before you share it.",
+                "Version, desktop, graphics, system checks and latest logs (home folder redacted). Check it before you share it.",
                 self.actions.copy_diagnostics,
             ),
             ("Open logs folder", "Opens the folder in your file manager.", self.actions.open_logs),

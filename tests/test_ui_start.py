@@ -179,3 +179,23 @@ def test_aotr_file_row_shows_only_when_age_of_the_ring_is_ticked(gtk):
 
     page._checks["aotr"].set_active(False)
     assert page.aotr_file_group.get_visible() is False
+
+
+def test_start_page_storage_row_uses_status_free_gb_without_disk_usage(gtk, monkeypatch):
+    import shutil
+
+    from bfme_wizard.ui.pages.start import StartPage
+
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("sync disk_usage"))
+    )
+
+    c = idle_controller()
+    page = StartPage(c)
+    c.model.status = status(storage_free_gb=64)
+    page.enter()
+    assert page.location_row.get_subtitle() == "Default · 64 GB free"
+
+    c.model.status = status(storage_path="/run/media/alice/SSD/BFME", storage_free_gb=200)
+    page.refresh()
+    assert page.location_row.get_subtitle() == "/run/media/alice/SSD/BFME · 200 GB free"

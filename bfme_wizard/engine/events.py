@@ -82,6 +82,7 @@ class SetupStatus:
     graphics_cards: int = 1  # the window offers the choice of card only on a computer that has more than one
     storage_path: str = ""  # custom folder for the game environment and downloads; empty means the default folder
     storage_available: bool = True  # False when a custom storage folder is missing or its drive is disconnected
+    storage_free_gb: int | None = None  # whole gigabytes free where storage lives, computed off the main thread
 
 
 Event = Log | Step | Progress | Speed | Check | Fix | Warn | Error | Cancelled | Done | SetupStatus

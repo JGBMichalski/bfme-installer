@@ -1083,3 +1083,65 @@ def test_closing_the_window_while_repairing_asks_first(win, dialogs):
     assert dialog.get_heading() == "The game environment is still being repaired"
     assert dialog.get_default_response() == "cancel"
     assert (dialog.get_response_label("cancel"), dialog.get_response_label("yes")) == ("Keep going", "Close anyway")
+
+
+# Async diagnostics copying
+
+
+def test_copy_diagnostics_runs_off_main_thread_and_guards_duplicate_clicks(win, toasts, monkeypatch):
+    import threading
+
+    from bfme_wizard.services.diagnostics import Diagnostics
+
+    started = threading.Event()
+    release = threading.Event()
+    calls = []
+    copied = []
+    shown = toasts(win)
+
+    def fake_report(self, version, model, system=None):
+        calls.append((threading.current_thread() is threading.main_thread(), version, model.status))
+        started.set()
+        release.wait(timeout=5)
+        return "BFME Installer diagnostics\nVersion: dev\n"
+
+    monkeypatch.setattr(Diagnostics, "report", fake_report)
+    monkeypatch.setattr(
+        win.actions, "copy", lambda text, toast: (copied.append((text, toast)), win.actions.toast(toast))
+    )
+
+    win.actions.copy_diagnostics()
+    assert started.wait(timeout=5)
+    # A duplicate click while the first report is still building is ignored.
+    win.actions.copy_diagnostics()
+    release.set()
+
+    wait_for(5000, lambda: len(copied) == 1)
+
+    assert len(calls) == 1
+    assert calls[0][0] is False  # ran on a background thread, not the GTK main thread
+    assert copied == [
+        (
+            "BFME Installer diagnostics\nVersion: dev\n",
+            "Diagnostics copied (home folder redacted). Check it before you share it.",
+        )
+    ]
+    assert shown == ["Diagnostics copied (home folder redacted). Check it before you share it."]
+
+    # Once complete, clicking again works normally.
+    win.actions.copy_diagnostics()
+    wait_for(5000, lambda: len(copied) == 2)
+    assert len(calls) == 2
+
+
+def test_copy_diagnostics_failure_resets_guard_and_shows_error_toast(win, toasts, monkeypatch):
+    from bfme_wizard.services.diagnostics import Diagnostics
+
+    shown = toasts(win)
+    monkeypatch.setattr(Diagnostics, "report", lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("boom")))
+
+    win.actions.copy_diagnostics()
+    wait_for(5000, lambda: len(shown) == 1)
+
+    assert shown == ["Could not build diagnostics report."]
+    assert win.actions._copying_diagnostics is False

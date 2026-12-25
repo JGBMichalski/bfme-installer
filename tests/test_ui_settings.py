@@ -332,3 +332,40 @@ def test_d3d9_inline_repair_button_is_insensitive_when_blocked_or_storage_unavai
     page.refresh()
     d3d9_row = rows_titled(page, Adw.ActionRow)["d3d9.dll: missing"]
     assert not {b.get_label(): b for b in buttons(d3d9_row, gtk)}["Repair"].get_sensitive()
+
+
+def test_storage_location_uses_status_free_gb_without_calling_disk_usage_on_main_thread(gtk, monkeypatch):
+    import shutil
+
+    from gi.repository import Adw
+
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("sync disk_usage"))
+    )
+
+    default_page, _ = settings(status(storage_free_gb=84))
+    assert (
+        rows_titled(default_page, Adw.ActionRow)["Game environment location"].get_subtitle() == "Default · 84 GB free"
+    )
+
+    custom_page, _ = settings(status(storage_path="/run/media/alice/SSD/BFME", storage_free_gb=120))
+    assert (
+        rows_titled(custom_page, Adw.ActionRow)["Game environment location"].get_subtitle()
+        == "/run/media/alice/SSD/BFME · 120 GB free"
+    )
+
+    # Updating storage_free_gb invalidates the refresh cache key and updates the subtitle.
+    custom_page.controller.model.status = status(storage_path="/run/media/alice/SSD/BFME", storage_free_gb=95)
+    custom_page.refresh()
+    assert (
+        rows_titled(custom_page, Adw.ActionRow)["Game environment location"].get_subtitle()
+        == "/run/media/alice/SSD/BFME · 95 GB free"
+    )
+
+
+def test_copy_diagnostics_row_mentions_home_folder_redaction(gtk):
+    from gi.repository import Adw
+
+    page, _ = settings(status())
+    subtitle = rows_titled(page, Adw.ActionRow)["Copy diagnostics"].get_subtitle()
+    assert "home folder redacted" in subtitle

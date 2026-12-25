@@ -140,7 +140,7 @@ class StartPage:
         self.location_group.set_visible(show_location)
 
         if show_location:
-            subtitle = storage_subtitle(m.known.storage_path, m.known.storage_available)
+            subtitle = storage_subtitle(m.known.storage_path, m.known.storage_available, m.known.storage_free_gb)
             self.location_row.set_subtitle(GLib.markup_escape_text(subtitle))
             self.reset_location_button.set_visible(bool(m.known.storage_path))
             can_change = self.controller.blocked_reason() is None
