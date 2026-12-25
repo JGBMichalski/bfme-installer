@@ -108,15 +108,15 @@ class SettingsPage:
         if not rows:
             group.set_description("Not checked yet.")
         else:
-            for _cid, level, message, fix in rows:
+            for cid, level, message, fix in rows:
                 if level != "ok":
-                    group.add(self._check_row(level, message, fix))
+                    group.add(self._check_row(cid, level, message, fix))
             passed = [r for r in rows if r[1] == "ok"]
             if passed:
                 fold = Adw.ExpanderRow(title=f"{len(passed)} check{'s' if len(passed) != 1 else ''} passed")
                 fold.add_prefix(self._icon("ok"))
-                for _cid, level, message, fix in passed:
-                    fold.add_row(self._check_row(level, message, fix))
+                for cid, level, message, fix in passed:
+                    fold.add_row(self._check_row(cid, level, message, fix))
                 group.add(fold)
         again = Gtk.Button(halign=Gtk.Align.END, css_classes=["pill"], margin_top=8)
         if c.checking:
@@ -341,8 +341,9 @@ class SettingsPage:
             row.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
             row.connect("activated", lambda *_, a=action: a())
             group.add(row)
+        available = self.controller.model.known.storage_available
         stop_reason = self.controller.stop_blocked_reason()
-        if stop_reason is None and not self.controller.model.known.storage_available:
+        if stop_reason is None and not available:
             stop_reason = "Connect the drive to stop running programs."
         elif stop_reason is None and not self.controller.model.environment_ready:
             stop_reason = "Set up the game environment first."
@@ -366,17 +367,35 @@ class SettingsPage:
             )
         stop_row.connect("activated", lambda *_: self.actions.confirm_stop_programs())
         group.add(stop_row)
-        reason = self.controller.blocked_reason()
-        if reason is None and not self.controller.model.known.storage_available:
-            reason = "Connect the drive to reset the game environment."
+        blocked = self.controller.blocked_reason()
+        repair_reason = blocked or (None if available else "Connect the drive to repair the game environment.")
+        repair = Adw.ActionRow(
+            title="Repair game environment",
+            subtitle=GLib.markup_escape_text(
+                repair_reason
+                or "Repairs Proton, registry settings, the Arena overlay, shader cache and shortcuts without deleting "
+                "installed games or saves."
+            ),
+            subtitle_lines=3,
+            activatable=repair_reason is None,
+            sensitive=repair_reason is None,
+        )
+        repair.add_suffix(
+            Gtk.Image.new_from_icon_name(
+                first_icon("preferences-system-symbolic", "view-refresh-symbolic", "go-next-symbolic")
+            )
+        )
+        repair.connect("activated", lambda *_: self.actions.confirm_repair())
+        group.add(repair)
+        reset_reason = blocked or (None if available else "Connect the drive to reset the game environment.")
         reset = Adw.ActionRow(
             title="Reset game environment",
             subtitle=GLib.markup_escape_text(
-                reason or "Deletes the game environment and every game you installed, including Age of the Ring."
+                reset_reason or "Deletes the game environment and every game you installed, including Age of the Ring."
             ),
             subtitle_lines=2,
-            activatable=reason is None,
-            sensitive=reason is None,
+            activatable=reset_reason is None,
+            sensitive=reset_reason is None,
         )
         reset.add_css_class("error")
         reset.add_suffix(Gtk.Image.new_from_icon_name("user-trash-symbolic"))
@@ -391,7 +410,7 @@ class SettingsPage:
         image.add_css_class({"ok": "success", "warn": "warning", "fail": "error"}[level])
         return image
 
-    def _check_row(self, level: str, message: str, fix: str | None) -> Adw.ActionRow:
+    def _check_row(self, cid: str, level: str, message: str, fix: str | None) -> Adw.ActionRow:
         row = Adw.ActionRow(title=GLib.markup_escape_text(message), title_lines=3)
         row.add_prefix(self._icon(level))
         if level == "fail" and fix:
@@ -405,5 +424,12 @@ class SettingsPage:
                 tooltip_text="Copy the command",
             )
             button.connect("clicked", lambda *_: self.actions.copy(fix, "Command copied"))
+            row.add_suffix(button)
+        elif cid == "d3d9" and level == "warn":
+            button = Gtk.Button(label="Repair", valign=Gtk.Align.CENTER, css_classes=["flat"])
+            button.set_sensitive(
+                self.controller.blocked_reason() is None and self.controller.model.known.storage_available
+            )
+            button.connect("clicked", lambda *_: self.actions.confirm_repair())
             row.add_suffix(button)
         return row

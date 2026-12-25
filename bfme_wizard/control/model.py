@@ -13,6 +13,7 @@ States:
   idle       nothing running; the setup is not complete: the start page
   running    a job of the plan is running
   removing   a program is being taken out of the game environment
+  repairing  the game environment is being repaired without deleting games
   cancelled  the plan stopped cleanly between steps
   failed     a step failed; retrying may help
   blocked    the system itself needs a change (a failed system check); the user must act, then recheck
@@ -102,6 +103,14 @@ class SetupModel:
         """A program is being removed. The plan that finished before stays as it was."""
         self.state = "removing"
         self.removing = program
+        self.error = None
+
+    def begin_repair(self) -> None:
+        """The game environment is being repaired. Drops old check results."""
+        self.state = "repairing"
+        self.removing = None
+        self.checks.clear()
+        self.fixes.clear()
         self.error = None
 
     def begin_quiet_check(self) -> None:

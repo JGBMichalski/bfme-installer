@@ -41,6 +41,9 @@ class RecordedActions:
     def open_config(self):
         self.asked.append(("open_config",))
 
+    def confirm_repair(self):
+        self.asked.append(("confirm_repair",))
+
     def confirm_reset(self):
         self.asked.append(("confirm_reset",))
 
@@ -192,6 +195,8 @@ def test_storage_location_row_shows_default_custom_and_disconnected_states(gtk):
     rows = rows_titled(missing_page, Adw.ActionRow)
     assert "(not connected)" in rows["Game environment location"].get_subtitle()
     assert not rows["Stop running programs"].get_sensitive()
+    assert not rows["Repair game environment"].get_sensitive()
+    assert "Connect the drive to repair" in rows["Repair game environment"].get_subtitle()
     assert not rows["Reset game environment"].get_sensitive()
 
 
@@ -201,7 +206,8 @@ def test_stop_running_programs_row_is_above_reset_and_enabled_when_ready_or_runn
     page, asked = settings(status("aio-launcher", prefix_ready=True))
     action_rows = [w for w in descendants(page.view) if isinstance(w, Adw.ActionRow)]
     titles = [r.get_title() for r in action_rows]
-    assert titles.index("Stop running programs") == titles.index("Reset game environment") - 1
+    assert titles.index("Stop running programs") < titles.index("Repair game environment")
+    assert titles.index("Repair game environment") == titles.index("Reset game environment") - 1
 
     stop_row = rows_titled(page, Adw.ActionRow)["Stop running programs"]
     assert stop_row.get_sensitive()
@@ -235,3 +241,94 @@ def test_stop_running_programs_row_disabled_when_unready_running_setup_or_stoppi
     assert not stop_row.get_sensitive()
     assert stop_row.get_subtitle() == "Stopping running programs..."
     assert any(isinstance(w, gtk.Spinner) for w in descendants(stop_row))
+
+
+def test_repair_row_is_above_reset_non_destructive_and_triggers_confirm_repair(gtk):
+    from gi.repository import Adw
+
+    page, asked = settings(status("aio-launcher", "arena"))
+    action_rows = [w for w in descendants(page.view) if isinstance(w, Adw.ActionRow)]
+    titles = [r.get_title() for r in action_rows]
+
+    repair_index = titles.index("Repair game environment")
+    reset_index = titles.index("Reset game environment")
+    assert repair_index + 1 == reset_index
+
+    repair_row = action_rows[repair_index]
+    assert repair_row.get_sensitive()
+    assert "error" not in repair_row.get_css_classes()
+    assert "without deleting installed games or saves" in repair_row.get_subtitle()
+
+    repair_row.emit("activated")
+    assert asked == [("confirm_repair",)]
+
+
+def test_repair_row_is_insensitive_while_running(gtk):
+    from gi.repository import Adw
+
+    page, _ = settings(status("aio-launcher"), state="running")
+    repair_row = rows_titled(page, Adw.ActionRow)["Repair game environment"]
+
+    assert not repair_row.get_sensitive()
+    assert "setup is running" in repair_row.get_subtitle()
+
+
+def test_d3d9_warning_row_shows_inline_repair_button_and_other_rows_do_not(gtk):
+    from gi.repository import Adw, GLib
+
+    from bfme_wizard.engine.events import Check
+    from bfme_wizard.ui.pages.settings import SettingsPage
+
+    c = idle_controller()
+    c.model.state = "done"
+    c.model.status = status("aio-launcher", "arena")
+    warn_msg = "d3d9.dll: DXVK's, not ready for the Arena's in-game overlay yet."
+    feed(
+        c.model,
+        Check("d3d9", "warn", warn_msg),
+        Check("disk", "warn", "less than 30 GB free"),
+        Check("cpu", "ok", "x86_64 processor"),
+    )
+    asked = []
+    page = SettingsPage(c, RecordedActions(asked))
+    rows = rows_titled(page, Adw.ActionRow)
+
+    d3d9_row = rows[GLib.markup_escape_text(warn_msg)]
+    d3d9_buttons = {b.get_label(): b for b in buttons(d3d9_row, gtk)}
+    assert "Repair" in d3d9_buttons
+    assert d3d9_buttons["Repair"].get_sensitive()
+    d3d9_buttons["Repair"].emit("clicked")
+    assert asked == [("confirm_repair",)]
+
+    disk_row = rows["less than 30 GB free"]
+    assert [b.get_label() for b in buttons(disk_row, gtk)] == []
+
+    # When d3d9 is ok, there is no inline Repair button.
+    ok_msg = "d3d9.dll: DXVK's, ready for the Arena's in-game overlay."
+    c.model.begin_quiet_check()
+    feed(c.model, Check("d3d9", "ok", ok_msg))
+    page.refresh()
+    ok_rows = rows_titled(page, Adw.ActionRow)
+    d3d9_ok_row = ok_rows[GLib.markup_escape_text(ok_msg)]
+    assert [b.get_label() for b in buttons(d3d9_ok_row, gtk)] == []
+
+
+def test_d3d9_inline_repair_button_is_insensitive_when_blocked_or_storage_unavailable(gtk):
+    from gi.repository import Adw
+
+    from bfme_wizard.engine.events import Check
+    from bfme_wizard.ui.pages.settings import SettingsPage
+
+    c = idle_controller()
+    c.model.state = "running"
+    c.model.status = status("aio-launcher", "arena")
+    feed(c.model, Check("d3d9", "warn", "d3d9.dll: missing"))
+    page = SettingsPage(c, RecordedActions([]))
+    d3d9_row = rows_titled(page, Adw.ActionRow)["d3d9.dll: missing"]
+    assert not {b.get_label(): b for b in buttons(d3d9_row, gtk)}["Repair"].get_sensitive()
+
+    c.model.state = "done"
+    c.model.status = status("aio-launcher", "arena", storage_path="/mnt/ext", storage_available=False)
+    page.refresh()
+    d3d9_row = rows_titled(page, Adw.ActionRow)["d3d9.dll: missing"]
+    assert not {b.get_label(): b for b in buttons(d3d9_row, gtk)}["Repair"].get_sensitive()

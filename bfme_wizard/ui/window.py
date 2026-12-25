@@ -83,6 +83,7 @@ class WizardWindow(Adw.ApplicationWindow):
         # The pages of the main view, one for each state of the model.
         self.checking = BusyPage("Checking your setup...")
         self.removing = BusyPage("Removing...")
+        self.repairing = BusyPage("Repairing the game environment...")
         self.start = StartPage(self.controller, self.actions)
         self.running = RunningPage(self.controller)
         self.problem = ProblemPage(self.controller, self.actions)
@@ -91,6 +92,7 @@ class WizardWindow(Adw.ApplicationWindow):
         for name, view in (
             ("checking", self.checking.view),
             ("removing", self.removing.view),
+            ("repairing", self.repairing.view),
             ("start", self.start.view),
             ("run", self.running.view),
             ("problem", self.problem.view),
@@ -160,6 +162,8 @@ class WizardWindow(Adw.ApplicationWindow):
         elif m.state == "removing":
             self.removing.set_title(f"Removing {program(m.removing).name}...")
             self.stack.set_visible_child_name("removing")
+        elif m.state == "repairing":
+            self.stack.set_visible_child_name("repairing")
         elif m.state == "done":
             self.home.refresh()
             self.stack.set_visible_child_name("home")
@@ -208,6 +212,13 @@ class WizardWindow(Adw.ApplicationWindow):
             body = (
                 "If you close the window now, the removal stops half way and some of its files stay behind. "
                 "Wait for it to finish."
+            )
+            action = "Close anyway"
+        elif self.model.state == "repairing":
+            heading = "The game environment is still being repaired"
+            body = (
+                "If you close the window now, the repair stops half way. Wait for it to finish, "
+                "or run Repair again next time."
             )
             action = "Close anyway"
         elif self.model.state == "running":

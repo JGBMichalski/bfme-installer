@@ -147,7 +147,8 @@ class SystemCheck:
             message = f"d3d9.dll: {found.whose}'s, ready for {overlay}."
         else:
             message = (
-                f"d3d9.dll: {found.whose}'s, not ready for {overlay} yet. Opening any program here makes it ready."
+                f"d3d9.dll: {found.whose}'s, not ready for {overlay} yet. "
+                "Use Repair in Settings or open any program here to make it ready."
             )
 
         graphics = self.config.graphics

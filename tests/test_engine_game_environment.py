@@ -590,6 +590,99 @@ def test_reset_ends_the_wine_session_and_deletes_the_prefix(tmp_path, env, paths
     assert paths.base.exists()
 
 
+# Repairing it
+
+
+def test_stale_markers_match_program_installing_markers():
+    from bfme_wizard.engine.programs import AgeOfTheRing, AioLauncher
+
+    assert set(GameEnvironment.STALE_MARKERS) == {AioLauncher.INSTALLING, AgeOfTheRing.INSTALLING}
+
+
+def test_repair_fixes_prefix_settings_overlay_cache_and_markers_without_deleting_games(tmp_path, env, paths, proton):
+    make_prefix(paths)
+    # Existing games, Age of the Ring, user saves/maps/replays and Options.ini that must never be deleted.
+    bfme2_file = paths.drive_c / "BFME2/lotrbfme2.exe"
+    aotr_file = paths.drive_c / "AgeoftheRing/AotR_Launcher.exe"
+    options_file = paths.roaming / "My Battle for Middle-earth II Files/Options.ini"
+    save_file = paths.roaming / "My Battle for Middle-earth II Files/Save/campaign.BfME2Save"
+    replay_file = paths.roaming / "My Battle for Middle-earth II Files/Replays/match.BfME2Replay"
+    for path, content in (
+        (bfme2_file, b"bfme2-data"),
+        (aotr_file, b"aotr-data"),
+        (options_file, b"Resolution = 1920 1080\n"),
+        (save_file, b"save-bytes"),
+        (replay_file, b"replay-bytes"),
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+    # Stale markers, leftover Proton extraction dir, existing settings marker, unpatched d3d9.dll, corrupt shader cache.
+    (paths.prefix / ".bfme-aio-launcher-installing").touch()
+    (paths.prefix / ".bfme-aotr-installing").touch()
+    (paths.prefix / f".bfme-settings-v{GameEnvironment.SETTINGS_VERSION}").write_text("vulkan\n")
+    extracting = paths.base / "proton/.extracting"
+    extracting.mkdir(parents=True)
+    (extracting / "partial").write_text("leftover")
+    cache = paths.base / "dxvk-cache"
+    cache.mkdir(parents=True)
+    (cache / "game.dxvk-cache").write_bytes(b"corrupt")
+    games_d3d9 = d3d9(paths, "syswow64")
+    games_d3d9.parent.mkdir(parents=True, exist_ok=True)
+    games_d3d9.write_bytes(fake_dxvk())
+
+    wineserver_log = tmp_path / "wineserver.log"
+    executable(proton / "files/bin/wineserver", f"#!/bin/sh\necho \"$*\" >> '{wineserver_log}'\n")
+    events = []
+    ctx = context(paths, events.append, config=Config(graphics="vulkan", protonpath=str(proton)), proton=str(proton))
+
+    GameEnvironment(paths).repair(ctx)
+
+    # Wine session ended cleanly, stale markers and shader cache removed, settings forced, d3d9 patched & copied.
+    assert wineserver_log.read_text() == "-k\n-w\n"
+    assert not (paths.prefix / ".bfme-aio-launcher-installing").exists()
+    assert not (paths.prefix / ".bfme-aotr-installing").exists()
+    assert not extracting.exists()
+    assert not cache.exists()
+    assert umu_calls(env) == [IMPORT]
+    assert games_d3d9.read_bytes() == OverlayPattern.with_pattern(fake_dxvk())
+    assert d3d9(paths, "system32").read_bytes() == b"DXVK, 64-bit"
+
+    # All player data, games, Age of the Ring, saves, replays and Options.ini stayed intact.
+    assert bfme2_file.read_bytes() == b"bfme2-data"
+    assert aotr_file.read_bytes() == b"aotr-data"
+    assert options_file.read_bytes() == b"Resolution = 1920 1080\n"
+    assert save_file.read_bytes() == b"save-bytes"
+    assert replay_file.read_bytes() == b"replay-bytes"
+
+
+def test_repair_creates_or_finishes_an_unfinished_prefix_without_deleting_drive_c(env, paths, proton):
+    (paths.drive_c / "BFME2").mkdir(parents=True)
+    (paths.drive_c / "BFME2/game.dat").write_text("keep")
+    (paths.prefix / GameEnvironment.CREATING_MARKER).touch()
+    ctx = context(paths, [].append, config=Config(graphics="vulkan", protonpath=str(proton)), proton=str(proton))
+
+    GameEnvironment(paths).repair(ctx)
+
+    assert GameEnvironment(paths).ready()
+    assert not (paths.prefix / GameEnvironment.CREATING_MARKER).exists()
+    assert umu_calls(env) == ["", IMPORT]
+    assert (paths.drive_c / "BFME2/game.dat").read_text() == "keep"
+    assert d3d9(paths, "syswow64").read_bytes() == OverlayPattern.with_pattern(fake_dxvk())
+
+
+def test_repair_stops_when_cancelled(env, paths, proton):
+    make_prefix(paths)
+    cancel = threading.Event()
+    cancel.set()
+    ctx = context(paths, [].append, cancel=cancel, config=Config(protonpath=str(proton)), proton=str(proton))
+
+    with pytest.raises(JobCancelled):
+        GameEnvironment(paths).repair(ctx)
+
+    assert umu_calls(env) == []
+
+
 # The graphics card
 
 

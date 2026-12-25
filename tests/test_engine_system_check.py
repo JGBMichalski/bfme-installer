@@ -242,7 +242,7 @@ def test_the_checks_for_each_graphics_answer(tmp_path, paths, probe, monkeypatch
 OVERLAY = "the Arena's in-game overlay"
 READY_DXVK = OverlayPattern.with_pattern(fake_dxvk())
 READY_WINE = OverlayPattern.with_pattern(fake_wine_d3d9())
-NOT_READY = f"not ready for {OVERLAY} yet. Opening any program here makes it ready."
+NOT_READY = f"not ready for {OVERLAY} yet. Use Repair in Settings or open any program here to make it ready."
 
 
 def with_the_arena(paths, dll):
