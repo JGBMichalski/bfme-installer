@@ -1,4 +1,4 @@
-"""The Game folders page: one group per game, with its game folder, maps/user data, and patch guidance."""
+"""The Game folders page: one group per game, with its game folder and its maps and user data."""
 
 from __future__ import annotations
 
@@ -14,10 +14,6 @@ from gi.repository import Adw, GLib, Gtk  # noqa: E402
 from ...engine.games import GAMES
 from ...engine.paths import Paths
 from ..widgets import first_icon
-
-PATCH_SWITCH_NOTICE = (
-    "Don't switch patches in the AIO Launcher after installing a game — it can break BFME 2 under Proton."
-)
 
 
 class GameFoldersPage:
@@ -68,45 +64,4 @@ class GameFoldersPage:
                 group.add(row)
             page.add(group)
 
-        has_aio_games = any(game.installed_by == "aio-launcher" for game in visible)
-        if has_aio_games:
-            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            body.append(self._patch_notice())
-            page.set_vexpand(True)
-            body.append(page)
-            self.view.set_content(body)
-        else:
-            self.view.set_content(page)
-
-    @staticmethod
-    def _patch_notice() -> Adw.Clamp:
-        card = Gtk.Box(
-            spacing=12,
-            css_classes=["card"],
-            margin_top=12,
-            margin_bottom=0,
-            margin_start=12,
-            margin_end=12,
-        )
-        inner = Gtk.Box(
-            spacing=12,
-            margin_top=10,
-            margin_bottom=10,
-            margin_start=14,
-            margin_end=14,
-            hexpand=True,
-        )
-        icon = Gtk.Image.new_from_icon_name(first_icon("dialog-warning-symbolic", "dialog-information-symbolic"))
-        icon.add_css_class("warning")
-        icon.set_valign(Gtk.Align.CENTER)
-        label = Gtk.Label(
-            label=PATCH_SWITCH_NOTICE,
-            wrap=True,
-            xalign=0,
-            hexpand=True,
-            css_classes=["caption"],
-        )
-        inner.append(icon)
-        inner.append(label)
-        card.append(inner)
-        return Adw.Clamp(maximum_size=600, tightening_threshold=400, child=card)
+        self.view.set_content(page)

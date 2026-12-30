@@ -87,17 +87,3 @@ def test_disconnected_storage_says_not_connected_instead_of_no_games(gtk, tmp_pa
     assert len(status_pages) == 1
     assert status_pages[0].get_title() == "Game environment not connected"
     assert "unplugged &amp; gone" in status_pages[0].get_description()
-
-
-def test_patch_switch_guidance_shows_for_aio_launcher_games_and_hides_for_aotr_only(gtk, tmp_path):
-    from bfme_wizard.ui.pages.game_folders import PATCH_SWITCH_NOTICE
-
-    aotr_home = tmp_path / "aotr-only"
-    (aotr_home / "prefix/drive_c/AgeoftheRing").mkdir(parents=True)
-    aotr_page = folders_page(aotr_home, [])
-    assert PATCH_SWITCH_NOTICE not in labels(aotr_page.view, gtk)
-
-    aio_home = tmp_path / "with-bfme2"
-    (aio_home / "prefix/drive_c/BFME2").mkdir(parents=True)
-    aio_page = folders_page(aio_home, [])
-    assert PATCH_SWITCH_NOTICE in labels(aio_page.view, gtk)
