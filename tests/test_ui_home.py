@@ -134,15 +134,23 @@ def test_the_version_is_at_the_bottom(gtk):
 
 
 def test_play_offline_section_shows_installed_direct_launch_games_and_starts_them(gtk):
+    from bfme_wizard.ui.pages.home import OFFLINE_HINT_WITH_ARENA
+    from tests.helpers import descendants
+
     c, page = home_page(status("aio-launcher", "arena", "aotr", "bfme1", "bfme2", "rotwk", "aotr-games"))
     opened = []
     c.open_game = opened.append
 
     text = labels(page.content, gtk)
     assert "Play offline" in text
+    assert OFFLINE_HINT_WITH_ARENA in text
     assert "BFME" in text
     assert "BFME 2" in text
     assert "Rise of the Witch-king" in text
+
+    linked_boxes = [w for w in descendants(page.content) if isinstance(w, gtk.Box) and w.has_css_class("linked")]
+    assert len(linked_boxes) == 1
+    assert not linked_boxes[0].get_homogeneous()
 
     game_buttons = [b for b in buttons(page.content, gtk) if b.get_tooltip_text() and "offline" in b.get_tooltip_text()]
     assert [b.get_tooltip_text() for b in game_buttons] == [
@@ -150,9 +158,41 @@ def test_play_offline_section_shows_installed_direct_launch_games_and_starts_the
         "Play BFME 2 offline",
         "Play Rise of the Witch-king offline",
     ]
+    assert all(b.get_hexpand() for b in game_buttons)
     for button in game_buttons:
         button.emit("clicked")
     assert opened == ["bfme1", "bfme2", "rotwk"]
+
+
+def test_play_offline_hint_omits_arena_when_arena_is_not_installed(gtk):
+    from bfme_wizard.ui.pages.home import OFFLINE_HINT_STANDALONE, OFFLINE_HINT_WITH_ARENA
+
+    _c, page = home_page(status("aio-launcher", "bfme1", "bfme2"))
+    text = labels(page.content, gtk)
+    assert OFFLINE_HINT_STANDALONE in text
+    assert OFFLINE_HINT_WITH_ARENA not in text
+
+
+def test_play_offline_dock_collapses_for_a_single_installed_game(gtk):
+    from tests.helpers import descendants
+
+    c, page = home_page(status("aio-launcher", "arena", "bfme2"))
+    opened = []
+    c.open_game = opened.append
+
+    linked_boxes = [w for w in descendants(page.content) if isinstance(w, gtk.Box) and w.has_css_class("linked")]
+    assert linked_boxes == []
+
+    game_buttons = [b for b in buttons(page.content, gtk) if b.get_tooltip_text() and "offline" in b.get_tooltip_text()]
+    assert [b.get_tooltip_text() for b in game_buttons] == ["Play BFME 2 offline"]
+    assert not game_buttons[0].get_hexpand()
+    game_buttons[0].emit("clicked")
+    assert opened == ["bfme2"]
+
+    c.games.state["bfme2"] = "running"
+    page.refresh()
+    assert "BFME 2 · Running" in labels(page.content, gtk)
+    assert any(isinstance(w, gtk.Spinner) for w in descendants(page.content))
 
 
 def test_play_offline_section_is_hidden_when_only_age_of_the_ring_is_installed(gtk):
@@ -171,6 +211,8 @@ def test_running_game_on_home_screen_shows_spinner_and_stop_button(gtk):
     text = labels(page.content, gtk)
     assert "BFME 2 · Running" in text
     assert any(isinstance(w, gtk.Spinner) for w in descendants(page.content))
+    # Running state replaces the game button strip in place to avoid double-launches and layout shifts.
+    assert [b for b in buttons(page.content, gtk) if b.get_tooltip_text() and "offline" in b.get_tooltip_text()] == []
     stop_button = next(b for b in buttons(page.content, gtk) if b.get_label() == "Stop")
     assert stop_button.get_sensitive()
     stop_button.emit("clicked")
@@ -194,3 +236,11 @@ def test_game_quick_exit_and_error_notes_show_on_home_screen_while_keeping_butto
     assert "BFME 2: BFME 2 is not installed." in labels(page.content, gtk, "error")
     game_buttons = [b for b in buttons(page.content, gtk) if b.get_tooltip_text() and "offline" in b.get_tooltip_text()]
     assert len(game_buttons) == 2
+
+
+def test_solo_program_card_stays_centered_while_multi_card_rows_fill_dock_width(gtk):
+    _c1, solo = home_page(status("aio-launcher", "bfme1", "bfme2"))
+    assert solo.content.get_first_child().get_halign() == gtk.Align.CENTER
+
+    _c2, pair = home_page(status("aio-launcher", "arena", "bfme1", "bfme2"))
+    assert pair.content.get_first_child().get_halign() == gtk.Align.FILL
