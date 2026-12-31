@@ -52,6 +52,10 @@ def test_with_no_game_installed_the_page_says_so_instead_of_being_empty(gtk, tmp
     status = [w for w in descendants(page.view) if isinstance(w, Adw.StatusPage)]
     assert len(status) == 1
     assert status[0].get_title() == "No games installed"
+    assert (
+        status[0].get_description()
+        == "Install a game with the AIO Launcher or install Age of the Ring, and its folders will be here."
+    )
 
 
 def test_its_rows_open_its_program_folder_and_its_lowercase_maps_folder(gtk, tmp_path):

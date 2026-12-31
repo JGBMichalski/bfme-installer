@@ -858,3 +858,63 @@ def test_repair_is_refused_while_blocked_or_when_storage_is_unavailable(fake):
     )
     assert not fake.c.repair(lambda ok: None)
     assert fake.calls() == before
+
+
+# Opening games directly through Controller.open_game
+
+
+def test_controller_tracks_only_direct_launch_games(fake):
+    assert list(fake.c.games.state) == ["bfme1", "bfme2", "rotwk"]
+    assert "aotr-games" not in fake.c.games.state
+
+
+def test_opening_a_game_blocks_mutating_actions_until_it_exits(fake):
+    import threading
+
+    from tests.helpers import wait_for
+
+    fake.started()
+    release = threading.Event()
+    entered = threading.Event()
+
+    def slow_game(key, emit, cancel=None):
+        entered.set()
+        release.wait(5)
+        return 0
+
+    fake.c.games.open_program = slow_game
+    fake.c.open_game("bfme2")
+    assert entered.wait(5)
+
+    assert fake.c.games.state["bfme2"] == "running"
+    assert fake.c.games.any_running
+    assert fake.c.blocked_reason() == "A game is still running."
+    assert not fake.c.remove("arena", lambda ok: None)
+    assert not fake.c.reset(lambda ok: None)
+    assert not fake.c.set_graphics("opengl")
+    assert not fake.c.set_option("fps-counter", 1)
+
+    release.set()
+    wait_for(5000, lambda: fake.c.games.state["bfme2"] != "running")
+    assert fake.c.blocked_reason() is None
+
+
+def test_opening_a_game_forwards_logs_and_surfaces_setup_errors(fake):
+    from bfme_wizard.engine.events import Error, Log
+    from tests.helpers import wait_for
+
+    fake.started()
+
+    def failing_game(key, emit, cancel=None):
+        emit(Log("ERROR: BFME 2 is not installed."))
+        emit(Error(None, "BFME 2 is not installed."))
+        return 1
+
+    fake.c.games.open_program = failing_game
+    fake.c.open_game("bfme2")
+    wait_for(5000, lambda: fake.c.games.state["bfme2"] != "running")
+
+    assert fake.c.games.state["bfme2"] == "error"
+    assert fake.c.games.errors["bfme2"] == "BFME 2 is not installed."
+    assert fake.c.model.error is None
+    assert "ERROR: BFME 2 is not installed." in fake.c.model.log_text()

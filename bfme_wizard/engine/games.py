@@ -4,8 +4,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+from .errors import SetupError
+from .events import Log
+from .logs import RunLogs
 from .paths import Paths
+
+if TYPE_CHECKING:
+    from .context import Context
 
 
 @dataclass(frozen=True)
@@ -17,6 +24,7 @@ class Game:
     exe: str  # the game's program in its folder; a game counts as installed once it is there
     installed_by: str  # the key of the program that installs it
     maps_folder: str = "Maps"  # in the user-data folder
+    direct_launch: bool = True  # False when the game must be started through its own launcher
 
     def game_dir(self, paths: Paths) -> Path:
         return paths.drive_c / self.folder
@@ -40,6 +48,25 @@ class Game:
                 return path
 
         return self.game_dir(paths)
+
+    def logs(self, paths: Paths) -> RunLogs:
+        return RunLogs(paths.logs, self.key)
+
+    def open(self, ctx: Context) -> int:
+        """Run the game from its own folder and wait until it ends. Its output goes to a log of its own. Returns its
+        exit status."""
+        folder = self.game_dir(ctx.paths)
+        exe = folder / self.exe
+        logs = self.logs(ctx.paths)
+        log = logs.new()
+        ctx.emit(Log(f"Starting {self.name}. Log: {log}"))
+
+        with open(log, "w", encoding="utf-8") as out:
+            code = ctx.proton.run([str(exe)], inprefix=True, output=out, cwd=folder)
+
+        logs.remove_old()
+
+        return code
 
 
 # Every game, in order: the three the AIO Launcher installs, then Age of the Ring's own copies of them in
@@ -78,5 +105,15 @@ GAMES: tuple[Game, ...] = (
         exe="AotR_Launcher.exe",
         installed_by="aotr",
         maps_folder="maps",
+        direct_launch=False,
     ),
 )
+
+
+def game(key: str) -> Game:
+    """The game with this key."""
+    for each in GAMES:
+        if each.key == key:
+            return each
+
+    raise SetupError(f"Unknown game: {key}.")

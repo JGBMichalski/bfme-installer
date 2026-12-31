@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 import gi
 
@@ -23,6 +23,7 @@ from .model import speed_text
 QUICK_EXIT_SECONDS = 15
 QUICK_EXIT_NOTE = "Closed after a few seconds. If it didn't open, see Settings."
 LAUNCH_ERROR_FALLBACK = "Could not start the program."
+GAME_LAUNCH_ERROR_FALLBACK = "Could not start the game."
 
 # engine.jobs.open_program: (program, emit, cancel) -> exit status. It returns when the program ends.
 OpenProgram = Callable[..., int]
@@ -38,22 +39,26 @@ class AppLauncher:
         quick_seconds: float = QUICK_EXIT_SECONDS,
         clock: Callable[[], float] = time.monotonic,
         on_event: Callable[[Event], None] | None = None,
+        keys: Iterable[str] | None = None,
+        fallback_error: str = LAUNCH_ERROR_FALLBACK,
     ) -> None:
         self.open_program = open_program
         self.on_change = on_change
         self.quick_seconds = quick_seconds
         self._clock = clock
         self._on_event = on_event
+        self._fallback_error = fallback_error
         self.state: dict[str, str] = {}
         self.errors: dict[str, str | None] = {}
         self.updating: dict[str, bool] = {}
         self.speed: dict[str, int | None] = {}
 
-        for program in EVERY_PROGRAM:
-            self.state[program.key] = "idle"
-            self.errors[program.key] = None
-            self.updating[program.key] = False
-            self.speed[program.key] = None
+        tracked = (program.key for program in EVERY_PROGRAM) if keys is None else keys
+        for key in tracked:
+            self.state[key] = "idle"
+            self.errors[key] = None
+            self.updating[key] = False
+            self.speed[key] = None
 
     @property
     def any_running(self) -> bool:
@@ -141,7 +146,7 @@ class AppLauncher:
             try:
                 self.open_program(name, emit, threading.Event())
             except Exception as exc:
-                error = str(exc) or LAUNCH_ERROR_FALLBACK
+                error = str(exc) or self._fallback_error
                 GLib.idle_add(handle_event, Log(f"ERROR: {error}"))
 
             elapsed = self._clock() - started

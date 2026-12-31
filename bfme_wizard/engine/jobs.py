@@ -16,7 +16,7 @@ from .context import Context
 from .errors import JobCancelled, SetupError
 from .events import Cancelled, Done, Emit, Error, Fix, Log, Progress, SetupStatus, Step, Warn
 from .game_environment import GameEnvironment
-from .games import GAMES
+from .games import GAMES, game
 from .lock import SetupLock
 from .menu_shortcuts import MenuShortcuts
 from .paths import Paths
@@ -457,6 +457,31 @@ class OpenJob(Job):
         return chosen.open(self)
 
 
+class OpenGameJob(Job):
+    """Start an installed game directly in the game environment and wait until it ends. The lock is held only while the
+    game environment is got ready, not while the game runs."""
+
+    def __init__(self, key: str, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.key = key
+
+    def body(self) -> int:
+        chosen = game(self.key)
+
+        with self.lock():
+            self.ensure_storage(probe=False)
+
+            if not chosen.direct_launch:
+                raise SetupError(f"{chosen.name} must be started from its own launcher.")
+
+            if not chosen.installed(self.paths):
+                raise SetupError(f"{chosen.name} is not installed.")
+
+            self.ensure_prefix(probe=False)
+
+        return chosen.open(self)
+
+
 class Engine:
     """The jobs the window runs, each as (emit, cancel) -> exit status. The tests give the window a stand-in with the same
     methods (tests/fake_jobs.py)."""
@@ -509,6 +534,9 @@ class Engine:
 
     def open_program(self, key: str, emit: Emit, cancel: threading.Event | None = None) -> int:
         return OpenJob(key, emit, cancel, self.environ).run()
+
+    def open_game(self, key: str, emit: Emit, cancel: threading.Event | None = None) -> int:
+        return OpenGameJob(key, emit, cancel, self.environ).run()
 
     def ready_to_open(self, key: str) -> bool:
         """Whether a shortcut can start this program without the wizard: the game environment is ready and the program is

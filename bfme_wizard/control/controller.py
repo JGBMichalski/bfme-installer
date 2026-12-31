@@ -14,9 +14,10 @@ from gi.repository import GLib  # noqa: E402
 
 from ..engine import events  # noqa: E402
 from ..engine.events import Event  # noqa: E402
+from ..engine.games import GAMES  # noqa: E402
 from ..engine.jobs import Engine, PrepareJob  # noqa: E402
 from ..engine.programs import program  # noqa: E402
-from .apps import AppLauncher  # noqa: E402
+from .apps import GAME_LAUNCH_ERROR_FALLBACK, AppLauncher  # noqa: E402
 from .model import SetupModel  # noqa: E402
 from .runner import JobRunner  # noqa: E402
 from .steps import STEPS  # noqa: E402
@@ -54,6 +55,13 @@ class Controller:
         self.model = SetupModel()
         self._on_change = on_change
         self.apps = AppLauncher(self.jobs.open_program, on_change, on_event=self._app_event)
+        self.games = AppLauncher(
+            self.jobs.open_game,
+            on_change,
+            on_event=self._app_event,
+            keys=(g.key for g in GAMES if g.direct_launch),
+            fallback_error=GAME_LAUNCH_ERROR_FALLBACK,
+        )
         self._offer = offer  # what the shortcut that opened the wizard wanted, used once (see start)
         self.stopping_programs = False
         self.last_stop_error: str | None = None
@@ -129,6 +137,10 @@ class Controller:
         """Start a program."""
         self.apps.start(name)
 
+    def open_game(self, key: str) -> None:
+        """Start an installed game directly for offline play."""
+        self.games.start(key)
+
     def run_checks(self) -> bool:
         """Rerun system checks in place. False while another job runs."""
         if self.runner.busy:
@@ -155,6 +167,8 @@ class Controller:
             return "Running programs are being stopped."
         if self.apps.any_running:
             return "A program is still running."
+        if self.games.any_running:
+            return "A game is still running."
         if self.runner.busy:
             return "Something else is still running. Try again in a moment."
         return None

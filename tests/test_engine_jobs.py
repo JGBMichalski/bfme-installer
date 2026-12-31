@@ -25,6 +25,7 @@ from bfme_wizard.engine.events import (
     Step,
     Warn,
 )
+from bfme_wizard.engine.games import Game, game
 from bfme_wizard.engine.graphics import Graphics
 from bfme_wizard.engine.jobs import Engine
 from bfme_wizard.engine.lock import SetupLock
@@ -825,6 +826,93 @@ def test_opening_a_program_returns_its_exit_code(world):
     assert events[-1].text.startswith("Starting Age of the Ring. Log: ")
 
 
+# Opening a game directly
+
+
+def test_opening_an_installed_game_starts_it_from_its_folder_and_logs(world):
+    world.make_prefix()
+    bfme2 = game("bfme2")
+    folder = bfme2.game_dir(world.paths)
+    folder.mkdir(parents=True)
+    (folder / bfme2.exe).write_text("x")
+    cwd_file = world.tmp / "game.cwd"
+    executable(
+        world.tmp / "bin" / "umu-run",
+        f'#!/bin/sh\npwd > "{cwd_file}"\necho "umu $*" >> "$UMU_LOG"\nexit 0\n',
+    )
+
+    code, events = world.engine(jobs.open_game, "bfme2")
+
+    assert code == jobs.OK
+    assert Path(world.env["UMU_LOG"]).read_text().splitlines()[-1] == f"umu {folder / bfme2.exe}"
+    assert cwd_file.read_text().strip() == str(folder)
+    assert events[-1].text.startswith("Starting BFME 2. Log: ")
+    assert list(world.paths.logs.glob("bfme2-2*.log"))
+
+
+def test_opening_a_missing_game_says_so(world):
+    world.make_prefix()
+
+    code, events = world.engine(jobs.open_game, "bfme2")
+
+    assert code == jobs.FAILED
+    assert events[-1] == Error(None, "BFME 2 is not installed.")
+
+
+def test_opening_age_of_the_ring_directly_is_refused(world):
+    world.make_prefix()
+    aotr_game = game("aotr-games")
+    aotr_game.game_dir(world.paths).mkdir(parents=True)
+    (aotr_game.game_dir(world.paths) / aotr_game.exe).write_text("x")
+
+    code, events = world.engine(jobs.open_game, "aotr-games")
+
+    assert code == jobs.FAILED
+    assert events[-1] == Error(None, "Age of the Ring must be started from its own launcher.")
+
+
+def test_opening_an_unknown_game_fails(world):
+    world.make_prefix()
+
+    code, events = world.engine(jobs.open_game, "bogus")
+
+    assert code == jobs.FAILED
+    assert events[-1] == Error(None, "Unknown game: bogus.")
+
+
+def test_opening_a_game_returns_its_exit_code(world):
+    world.make_prefix()
+    rotwk = game("rotwk")
+    rotwk.game_dir(world.paths).mkdir(parents=True)
+    (rotwk.game_dir(world.paths) / rotwk.exe).write_text("x")
+    executable(world.tmp / "bin" / "umu-run", "#!/bin/sh\nexit 42\n")
+
+    code, events = world.engine(jobs.open_game, "rotwk")
+
+    assert code == 42
+    assert events[-1].text.startswith("Starting Rise of the Witch-king. Log: ")
+
+
+def test_the_lock_is_free_while_a_game_runs(world, monkeypatch):
+    world.make_prefix()
+    bfme1 = game("bfme1")
+    bfme1.game_dir(world.paths).mkdir(parents=True)
+    (bfme1.game_dir(world.paths) / bfme1.exe).write_text("x")
+    held = []
+
+    def open_game_stub(*args):
+        with SetupLock(world.paths):
+            held.append(True)
+
+        return 0
+
+    monkeypatch.setattr(Game, "open", open_game_stub)
+    code, _events = world.engine(jobs.open_game, "bfme1")
+
+    assert code == jobs.OK
+    assert held == [True]
+
+
 def test_changing_a_setting_reports_where_things_stand(world):
     world.make_prefix()
 
@@ -961,6 +1049,7 @@ def test_disconnected_and_empty_mount_point_keep_shortcuts_and_block_jobs(world,
         (jobs.reset,),
         (jobs.stop_session,),
         (jobs.open_program, "aotr"),
+        (jobs.open_game, "bfme2"),
     ):
         assert world.engine(*call)[0] == jobs.FAILED
 
